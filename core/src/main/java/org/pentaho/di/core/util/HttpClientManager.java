@@ -56,19 +56,15 @@ public class HttpClientManager {
   private static final int CONNECTIONS_PER_ROUTE = 100;
   private static final int TOTAL_CONNECTIONS = 200;
 
-  private static HttpClientManager httpClientManager;
-  private static PoolingHttpClientConnectionManager manager;
+  private static final HttpClientManager httpClientManager = new HttpClientManager();
+  private final PoolingHttpClientConnectionManager manager = new PoolingHttpClientConnectionManager();
 
   private HttpClientManager() {
-    manager = new PoolingHttpClientConnectionManager();
     manager.setDefaultMaxPerRoute( CONNECTIONS_PER_ROUTE );
     manager.setMaxTotal( TOTAL_CONNECTIONS );
   }
 
   public static HttpClientManager getInstance() {
-    if ( httpClientManager == null ) {
-      httpClientManager = new HttpClientManager();
-    }
     return httpClientManager;
   }
 
@@ -107,10 +103,9 @@ public class HttpClientManager {
     }
 
     public HttpClientBuilderFacade setCredentials( String user, String password, AuthScope authScope ) {
-      CredentialsProvider provider = new BasicCredentialsProvider();
-      UsernamePasswordCredentials credentials = new UsernamePasswordCredentials( user, password );
-      provider.setCredentials( authScope, credentials );
-      this.provider = provider;
+      CredentialsProvider credentialsProvider = new BasicCredentialsProvider();
+      credentialsProvider.setCredentials( authScope, new UsernamePasswordCredentials( user, password ) );
+      this.provider = credentialsProvider;
       return this;
     }
 
@@ -178,8 +173,9 @@ public class HttpClientManager {
 
       if ( trustStoreStream != null || keyStoreStream != null || ignoreSsl ) {
         try {
-          SSLContext sslContext = HttpClientManager.getSslContext(
-            ignoreSsl, trustStoreStream, trustStorePassword, keyStoreStream, keyStorePassword, keyPassword );
+          SSLContext sslContext =
+            HttpClientManager.getSslContext( ignoreSsl, trustStoreStream, trustStorePassword, keyStoreStream,
+              keyStorePassword, keyPassword );
           httpClientBuilder.setSSLContext( sslContext );
         } catch ( Exception e ) {
           throw new RuntimeException( "Failed to set SSL context: " + e.getMessage(), e );
@@ -231,8 +227,7 @@ public class HttpClientManager {
     return sslContext;
   }
 
-  private static KeyManager[] createKeyManagersFromKeyStore( InputStream keyStoreFileStream, String keyStorePassword,
-                                                            String keyPassword )
+  private static KeyManager[] createKeyManagersFromKeyStore( InputStream keyStoreFileStream, String keyStorePassword, String keyPassword )
     throws KeyStoreException, IOException, NoSuchAlgorithmException, CertificateException, UnrecoverableKeyException {
     KeyStore keyStore = KeyStore.getInstance( KeyStore.getDefaultType() );
     keyStore.load( keyStoreFileStream, toCharArray( keyStorePassword ) );
@@ -255,6 +250,7 @@ public class HttpClientManager {
     return value != null ? value.toCharArray() : null;
   }
 
+
   // it's supposed to be insecure, sonar
   @SuppressWarnings( "java:S4830" )
   /** @return TrustManager accepting ALL certificates */
@@ -275,4 +271,5 @@ public class HttpClientManager {
       }
     };
   }
+
 }
