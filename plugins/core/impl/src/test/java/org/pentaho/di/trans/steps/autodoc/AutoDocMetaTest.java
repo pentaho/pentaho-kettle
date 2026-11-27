@@ -40,7 +40,7 @@ public class AutoDocMetaTest {
       Arrays.asList( "filenameField", "fileTypeField", "targetFilename", "includingName", "includingDescription",
         "includingExtendedDescription", "includingCreated", "includingModified",
         "includingImage", "includingLoggingConfiguration", "includingLastExecutionResult",
-        "includingImageAreaList", "outputType" );
+        "includingImageAreaList", "includingLoggingDetails", "outputType" );
 
     Map<String, String> getterMap = new HashMap<String, String>();
     Map<String, String> setterMap = new HashMap<String, String>();
