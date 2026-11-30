@@ -22,11 +22,16 @@ import org.junit.runner.RunWith;
 import org.mockito.MockedStatic;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.pentaho.di.core.Const;
+import org.pentaho.di.core.annotations.Step;
 import org.pentaho.di.core.encryption.Encr;
 import org.pentaho.di.core.encryption.TwoWayPasswordEncoderPluginType;
 import org.pentaho.di.core.exception.KettleException;
+import org.pentaho.di.core.plugins.PluginInterface;
 import org.pentaho.di.core.plugins.PluginRegistry;
+import org.pentaho.di.core.plugins.StepPluginType;
 import org.pentaho.di.core.util.EnvUtil;
+import org.pentaho.di.i18n.GlobalMessageUtil;
+import org.pentaho.di.trans.step.StepMeta;
 import org.pentaho.di.trans.steps.loadsave.LoadSaveTester;
 import org.pentaho.di.trans.steps.loadsave.validator.ArrayLoadSaveValidator;
 import org.pentaho.di.trans.steps.loadsave.validator.FieldLoadSaveValidator;
@@ -34,11 +39,15 @@ import org.pentaho.di.trans.steps.loadsave.validator.TextFileInputFieldValidator
 import org.pentaho.di.trans.steps.textfileinput.TextFileInputField;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
@@ -90,6 +99,44 @@ public class S3CsvInputMetaTest {
     LoadSaveTester<S3CsvInputMeta> tester = new LoadSaveTester<>( S3CsvInputMeta.class, attributes,
       getterMap, setterMap, new HashMap<String, FieldLoadSaveValidator<?>>(), typeMap );
     tester.testSerialization();
+  }
+
+  @Test
+  public void registersDeprecatedStepWithReplacement() throws KettleException {
+    PluginRegistry registry = PluginRegistry.getInstance();
+    PluginInterface previous = registry.findPluginWithId( StepPluginType.class, "S3CSVINPUT" );
+    Locale previousLocale = GlobalMessageUtil.getLocale();
+    if ( previous != null ) {
+      registry.removePlugin( StepPluginType.class, previous );
+    }
+    try {
+      GlobalMessageUtil.setLocale( Locale.US );
+      StepPluginType.getInstance().handlePluginAnnotation( S3CsvInputMeta.class,
+        S3CsvInputMeta.class.getAnnotation( Step.class ), Collections.emptyList(), false, null );
+
+      PluginInterface plugin = registry.findPluginWithId( StepPluginType.class, "S3CSVINPUT" );
+      assertNotNull( plugin );
+      assertTrue( plugin.isDeprecated() );
+      assertEquals( "Deprecated", plugin.getCategory() );
+      assertEquals( "S3 CSV input (deprecated)", plugin.getName() );
+      assertEquals( "ui/images/deprecated.svg", plugin.getImageFile() );
+      assertEquals( "CSV file input with an S3 VFS connection", plugin.getSuggestion() );
+
+      StepMeta step = new StepMeta( "Existing step", new S3CsvInputMeta() );
+      assertEquals( "S3CSVINPUT", step.getStepID() );
+      assertEquals( "Existing step", step.getName() );
+      assertTrue( step.isDeprecated() );
+      assertEquals( plugin.getSuggestion(), step.getSuggestion() );
+    } finally {
+      PluginInterface registered = registry.findPluginWithId( StepPluginType.class, "S3CSVINPUT" );
+      if ( registered != null ) {
+        registry.removePlugin( StepPluginType.class, registered );
+      }
+      if ( previous != null ) {
+        registry.registerPlugin( StepPluginType.class, previous );
+      }
+      GlobalMessageUtil.setLocale( previousLocale );
+    }
   }
 
   @Test
