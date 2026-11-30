@@ -120,7 +120,7 @@ public class S3CsvInputMetaTest {
       assertEquals( "Deprecated", plugin.getCategory() );
       assertEquals( "S3 CSV input (deprecated)", plugin.getName() );
       assertEquals( "ui/images/deprecated.svg", plugin.getImageFile() );
-      assertEquals( "CSV file input with an S3 VFS connection", plugin.getSuggestion() );
+      assertEquals( "Text file input configured for CSV with an S3 VFS connection", plugin.getSuggestion() );
 
       StepMeta step = new StepMeta( "Existing step", new S3CsvInputMeta() );
       assertEquals( "S3CSVINPUT", step.getStepID() );
