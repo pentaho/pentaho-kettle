@@ -47,7 +47,7 @@
     <feed4j.version>1.0</feed4j.version>
     <ftp4che.version>0.7.1</ftp4che.version>
     <infobright-core.version>3.4</infobright-core.version>
-    <javadbf.version>20081125</javadbf.version>
+    <javadbf.version>1.14.2</javadbf.version>
     <jcommon.version>1.0.16</jcommon.version>
     <json-simple.version>1.1</json-simple.version>
     <jsonpath.version>1.0</jsonpath.version>
@@ -236,7 +236,7 @@
       </exclusions>
     </dependency>
     <dependency>
-      <groupId>javadbf</groupId>
+      <groupId>com.github.albfernandez</groupId>
       <artifactId>javadbf</artifactId>
       <version>${javadbf.version}</version>
       <exclusions>
