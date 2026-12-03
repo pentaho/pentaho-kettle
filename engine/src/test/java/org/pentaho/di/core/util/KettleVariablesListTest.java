@@ -19,6 +19,8 @@ import org.pentaho.di.core.Const;
 import org.pentaho.di.core.KettleVariablesList;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.fail;
 
 import java.io.File;
@@ -42,6 +44,18 @@ public class KettleVariablesListTest {
         "Set this variable to true if VFS should treat the user directory"
             + " as the root directory when connecting via ftp. Defaults to false.";
     assertEquals( variablesList.getDescriptionMap().get( Const.VFS_USER_DIR_IS_ROOT ), vfsUserDirIsRootDefaultMessage );
+  }
+
+  @Test
+  public void testInit_includesSchedulePreferKettlePropertiesVariable() throws Exception {
+    KettleVariablesList variablesList = KettleVariablesList.getInstance();
+    variablesList.init();
+
+    String variableName = "KETTLE_SCHEDULE_PREFER_KETTLE_PROPERTIES";
+    assertEquals( "N", variablesList.getDefaultValueMap().get( variableName ) );
+    String description = variablesList.getDescriptionMap().get( variableName );
+    assertNotNull( description );
+    assertFalse( description.trim().isEmpty() );
   }
 
   @Test
