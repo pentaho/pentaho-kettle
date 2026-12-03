@@ -108,6 +108,9 @@ public class LogTableInput extends BaseStep implements StepInterface {
     } catch ( KettleException e ) {
       if ( getStepMeta().isDoingErrorHandling() ) {
         putError( getInputRowMeta(), r, 1, e.getMessage(), null, ERROR_CODE );
+      } else if ( meta.isSkipRowsWithErrors() ) {
+        logError( BaseMessages.getString( PKG, "LogTableInput.Error.ReadingLogTable", tableName, connectionName,
+          e.getMessage() ) );
       } else {
         throw new KettleStepException( BaseMessages.getString( PKG, "LogTableInput.Error.ReadingLogTable",
           tableName, connectionName, e.getMessage() ), e );

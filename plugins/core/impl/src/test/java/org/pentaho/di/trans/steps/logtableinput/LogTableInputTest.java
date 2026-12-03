@@ -49,6 +49,7 @@ public class LogTableInputTest {
     meta.setTableField( "t" );
     meta.setObjectTypeField( "o" );
     meta.setLastRunDateField( "d" );
+    meta.setSkipRowsWithErrors( true );
     LogTableDefaults.TRANSFORMATION_AND_JOB.applyTo( meta );
 
     LogTableInputMeta copy = new LogTableInputMeta();
@@ -60,6 +61,8 @@ public class LogTableInputTest {
     assertEquals( "o", copy.getObjectTypeField() );
     assertEquals( "d", copy.getLastRunDateField() );
     assertEquals( "REPLAYDATE", copy.getFilterColumn() );
+    assertTrue( copy.isSkipRowsWithErrors() );
+    assertFalse( new LogTableInputMeta().isSkipRowsWithErrors() );
     assertArrayEquals( meta.getSourceColumns(), copy.getSourceColumns() );
     assertArrayEquals( meta.getAlternateColumns(), copy.getAlternateColumns() );
     assertArrayEquals( meta.getFieldNames(), copy.getFieldNames() );

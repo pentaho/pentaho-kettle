@@ -63,6 +63,7 @@ public class LogTableInputMeta extends BaseStepMeta implements StepMetaInterface
   private String lastRunDateField;
   private String filterColumn;
   private String primaryObjectType;
+  private boolean skipRowsWithErrors;
   private String[] sourceColumns = new String[0];
   private String[] alternateColumns = new String[0];
   private String[] fieldNames = new String[0];
@@ -82,6 +83,7 @@ public class LogTableInputMeta extends BaseStepMeta implements StepMetaInterface
     lastRunDateField = XMLHandler.getTagValue( stepnode, "last_run_date_field" );
     filterColumn = XMLHandler.getTagValue( stepnode, "filter_column" );
     primaryObjectType = XMLHandler.getTagValue( stepnode, "primary_object_type" );
+    skipRowsWithErrors = "Y".equalsIgnoreCase( XMLHandler.getTagValue( stepnode, "skip_rows_with_errors" ) );
     Node fields = XMLHandler.getSubNode( stepnode, "fields" );
     int n = XMLHandler.countNodes( fields, "field" );
     allocate( n );
@@ -111,6 +113,7 @@ public class LogTableInputMeta extends BaseStepMeta implements StepMetaInterface
     retval.append( "    " ).append( XMLHandler.addTagValue( "last_run_date_field", lastRunDateField ) );
     retval.append( "    " ).append( XMLHandler.addTagValue( "filter_column", filterColumn ) );
     retval.append( "    " ).append( XMLHandler.addTagValue( "primary_object_type", primaryObjectType ) );
+    retval.append( "    " ).append( XMLHandler.addTagValue( "skip_rows_with_errors", skipRowsWithErrors ) );
     retval.append( "    <fields>" ).append( Const.CR );
     for ( int i = 0; i < fieldNames.length; i++ ) {
       retval.append( "      <field>" ).append( Const.CR );
@@ -134,6 +137,7 @@ public class LogTableInputMeta extends BaseStepMeta implements StepMetaInterface
     lastRunDateField = rep.getStepAttributeString( idStep, "last_run_date_field" );
     filterColumn = rep.getStepAttributeString( idStep, "filter_column" );
     primaryObjectType = rep.getStepAttributeString( idStep, "primary_object_type" );
+    skipRowsWithErrors = rep.getStepAttributeBoolean( idStep, "skip_rows_with_errors" );
     int n = rep.countNrStepAttributes( idStep, "field_name" );
     allocate( n );
     for ( int i = 0; i < n; i++ ) {
@@ -154,6 +158,7 @@ public class LogTableInputMeta extends BaseStepMeta implements StepMetaInterface
     rep.saveStepAttribute( idTransformation, idStep, "last_run_date_field", lastRunDateField );
     rep.saveStepAttribute( idTransformation, idStep, "filter_column", filterColumn );
     rep.saveStepAttribute( idTransformation, idStep, "primary_object_type", primaryObjectType );
+    rep.saveStepAttribute( idTransformation, idStep, "skip_rows_with_errors", skipRowsWithErrors );
     for ( int i = 0; i < fieldNames.length; i++ ) {
       rep.saveStepAttribute( idTransformation, idStep, i, "field_column", sourceColumns[i] );
       rep.saveStepAttribute( idTransformation, idStep, i, "field_alternate_column", alternateColumns[i] );
@@ -171,6 +176,7 @@ public class LogTableInputMeta extends BaseStepMeta implements StepMetaInterface
     lastRunDateField = null;
     filterColumn = null;
     primaryObjectType = DEFAULT_PRIMARY_OBJECT_TYPE;
+    skipRowsWithErrors = false;
     allocate( 0 );
   }
 
@@ -312,6 +318,14 @@ public class LogTableInputMeta extends BaseStepMeta implements StepMetaInterface
 
   public void setPrimaryObjectType( String primaryObjectType ) {
     this.primaryObjectType = primaryObjectType;
+  }
+
+  public boolean isSkipRowsWithErrors() {
+    return skipRowsWithErrors;
+  }
+
+  public void setSkipRowsWithErrors( boolean skipRowsWithErrors ) {
+    this.skipRowsWithErrors = skipRowsWithErrors;
   }
 
   public String[] getSourceColumns() {

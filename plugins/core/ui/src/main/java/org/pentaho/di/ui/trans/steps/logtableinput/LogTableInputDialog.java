@@ -58,6 +58,7 @@ public class LogTableInputDialog extends BaseStepDialog implements StepDialogInt
   private TableView wGrid;
   private Text wFilterColumn;
   private Text wPrimaryType;
+  private Button wSkipErrors;
   private CCombo wDefaults;
   private final CCombo[] wFields = new CCombo[LABEL_KEYS.length];
 
@@ -137,19 +138,29 @@ public class LogTableInputDialog extends BaseStepDialog implements StepDialogInt
     wPrimaryType = addText( "PrimaryType", lsMod, middle, margin, last );
     wFilterColumn = addText( "FilterColumn", lsMod, middle, margin, wPrimaryType );
 
+    wSkipErrors = new Button( shell, SWT.CHECK );
+    wSkipErrors.setText( BaseMessages.getString( PKG, "LogTableInputDialog.SkipErrors.Label" ) );
+    wSkipErrors.setToolTipText( BaseMessages.getString( PKG, "LogTableInputDialog.SkipErrors.Tooltip" ) );
+    props.setLook( wSkipErrors );
+    FormData fdSkip = new FormData();
+    fdSkip.left = new FormAttachment( middle, 0 );
+    fdSkip.top = new FormAttachment( wFilterColumn, margin );
+    wSkipErrors.setLayoutData( fdSkip );
+    wSkipErrors.addListener( SWT.Selection, e -> input.setChanged() );
+
     Label wlDefaults = new Label( shell, SWT.RIGHT );
     wlDefaults.setText( BaseMessages.getString( PKG, "LogTableInputDialog.Defaults.Label" ) );
     props.setLook( wlDefaults );
     FormData fdld = new FormData();
     fdld.left = new FormAttachment( 0, 0 );
     fdld.right = new FormAttachment( middle, -margin );
-    fdld.top = new FormAttachment( wFilterColumn, margin );
+    fdld.top = new FormAttachment( wSkipErrors, margin );
     wlDefaults.setLayoutData( fdld );
     Button wGetDefaults = new Button( shell, SWT.PUSH );
     wGetDefaults.setText( BaseMessages.getString( PKG, "LogTableInputDialog.GetDefaults.Button" ) );
     FormData fdb = new FormData();
     fdb.right = new FormAttachment( 100, 0 );
-    fdb.top = new FormAttachment( wFilterColumn, margin );
+    fdb.top = new FormAttachment( wSkipErrors, margin );
     wGetDefaults.setLayoutData( fdb );
     wDefaults = new CCombo( shell, SWT.BORDER | SWT.READ_ONLY );
     wDefaults.setItems( defaultNames() );
@@ -158,7 +169,7 @@ public class LogTableInputDialog extends BaseStepDialog implements StepDialogInt
     FormData fdd = new FormData();
     fdd.left = new FormAttachment( middle, 0 );
     fdd.right = new FormAttachment( wGetDefaults, -margin );
-    fdd.top = new FormAttachment( wFilterColumn, margin );
+    fdd.top = new FormAttachment( wSkipErrors, margin );
     wDefaults.setLayoutData( fdd );
     wGetDefaults.addListener( SWT.Selection, e -> applyDefaults() );
 
@@ -286,6 +297,7 @@ public class LogTableInputDialog extends BaseStepDialog implements StepDialogInt
     wFields[3].setText( Const.NVL( input.getObjectTypeField(), "" ) );
     wFields[4].setText( Const.NVL( input.getLastRunDateField(), "" ) );
     wPrimaryType.setText( Const.NVL( input.getPrimaryObjectType(), "" ) );
+    wSkipErrors.setSelection( input.isSkipRowsWithErrors() );
     wFilterColumn.setText( Const.NVL( input.getFilterColumn(), "" ) );
     loadGrid( input );
     wStepname.selectAll();
@@ -308,6 +320,7 @@ public class LogTableInputDialog extends BaseStepDialog implements StepDialogInt
     input.setObjectTypeField( wFields[3].getText() );
     input.setLastRunDateField( wFields[4].getText() );
     input.setPrimaryObjectType( wPrimaryType.getText() );
+    input.setSkipRowsWithErrors( wSkipErrors.getSelection() );
     input.setFilterColumn( wFilterColumn.getText() );
     int n = wGrid.nrNonEmpty();
     String[] sources = new String[n];
