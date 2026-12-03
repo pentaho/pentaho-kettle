@@ -13,6 +13,7 @@
 
 package org.pentaho.di.trans.steps.xbaseinput;
 
+import java.nio.charset.Charset;
 import java.util.List;
 import java.util.Map;
 
@@ -297,6 +298,14 @@ public class XBaseInputMeta extends BaseStepMeta implements StepMetaInterface {
     return null;
   }
 
+  private void open( XBase xbi ) throws KettleException {
+    if ( !Utils.isEmpty( charactersetName ) ) {
+      xbi.open( Charset.forName( charactersetName ) );
+    } else {
+      xbi.open();
+    }
+  }
+
   public RowMetaInterface getOutputFields( FileInputList files, String name ) throws KettleStepException {
     RowMetaInterface rowMeta = new RowMeta();
 
@@ -306,7 +315,7 @@ public class XBaseInputMeta extends BaseStepMeta implements StepMetaInterface {
     try {
       xbi = new XBase( getLog(), KettleVFS.getInputStream( files.getFile( 0 ) ) );
       xbi.setDbfFile( files.getFile( 0 ).getName().getURI() );
-      xbi.open();
+      open( xbi );
       RowMetaInterface add = xbi.getFields();
       for ( int i = 0; i < add.size(); i++ ) {
         ValueMetaInterface v = add.getValueMeta( i );
@@ -458,7 +467,7 @@ public class XBaseInputMeta extends BaseStepMeta implements StepMetaInterface {
 
       XBase xbi = new XBase( getLog(), transMeta.environmentSubstitute( dbfFileName ) );
       try {
-        xbi.open();
+        open( xbi );
         cr =
           new CheckResult( CheckResult.TYPE_RESULT_OK, BaseMessages.getString(
             PKG, "XBaseInputMeta.Remark.FileExistsAndCanBeOpened" ), stepMeta );
