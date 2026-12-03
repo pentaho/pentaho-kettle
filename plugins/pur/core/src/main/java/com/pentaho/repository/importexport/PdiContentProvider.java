@@ -26,6 +26,8 @@ import org.pentaho.di.core.parameters.NamedParams;
 import org.pentaho.di.core.parameters.NamedParamsDefault;
 import org.pentaho.di.core.parameters.UnknownParamException;
 import org.pentaho.di.core.row.value.ValueMetaString;
+import org.pentaho.di.core.variables.VariableSpace;
+import org.pentaho.di.core.variables.Variables;
 import org.pentaho.di.job.JobExecutionConfiguration;
 import org.pentaho.di.job.JobMeta;
 import org.pentaho.di.repository.Repository;
@@ -118,6 +120,11 @@ public class PdiContentProvider implements IPdiContentProvider {
 
   @Override
   public Map<String, String> getVariables( String kettleFilePath ) {
+    return getVariables( kettleFilePath, null );
+  }
+
+  @Override
+  public Map<String, String> getVariables( String kettleFilePath, String projectDir ) {
     Map<String, String> userVariables = new HashMap<>();
 
     if ( !StringUtils.isEmpty( kettleFilePath ) ) {
@@ -130,7 +137,7 @@ public class PdiContentProvider implements IPdiContentProvider {
           try ( InputStream inputStream = "ktr".equalsIgnoreCase( extension )
             ? convertTransformation( file.getId() )
             : convertJob( file.getId() ) ) {
-            userVariables = extractVariablesFromStream( inputStream, file.getName(), extension, repo );
+            userVariables = extractVariablesFromStream( inputStream, file.getName(), extension, repo, projectDir );
           } catch ( IOException e ) {
             throw new KettleException( e );
           }
@@ -145,6 +152,11 @@ public class PdiContentProvider implements IPdiContentProvider {
 
   @Override
   public Map<String, String> getVariables( Object obj ) {
+    return getVariables( obj, null );
+  }
+
+  @Override
+  public Map<String, String> getVariables( Object obj, String projectDir ) {
     Map<String, String> userVariables = new HashMap<>();
 
     if ( obj instanceof FileObject fileObject ) {
@@ -153,7 +165,7 @@ public class PdiContentProvider implements IPdiContentProvider {
         Repository repo = PDIImportUtil.connectToRepository( null );
         try ( InputStream inputStream = fileObject.getContent().getInputStream() ) {
           userVariables = extractVariablesFromStream( inputStream, fileObject.getName().getBaseName(), extension,
-            repo );
+            repo, projectDir );
         }
       } catch ( IOException | KettleException e ) {
         log.error( e );
@@ -201,17 +213,35 @@ public class PdiContentProvider implements IPdiContentProvider {
 
   private Map<String, String> extractVariablesFromStream( InputStream inputStream, String fileName,
                                                           String extension, Repository repo ) throws KettleException {
+    return extractVariablesFromStream( inputStream, fileName, extension, repo, null );
+  }
+
+  private Map<String, String> extractVariablesFromStream( InputStream inputStream, String fileName,
+                                                          String extension, Repository repo, String projectDir )
+    throws KettleException {
+    VariableSpace parent = createProjectVariableSpace( projectDir );
     if ( "ktr".equalsIgnoreCase( extension ) ) {
-      TransMeta transMeta = new TransMeta( inputStream, repo, true, null, null );
+      TransMeta transMeta = new TransMeta( inputStream, repo, true, parent, null );
       return getTransVars( transMeta, fileName );
     } else if ( "kjb".equalsIgnoreCase( extension ) ) {
-      JobMeta jobMeta = new JobMeta( inputStream, repo, null );
+      JobMeta jobMeta = new JobMeta( inputStream, repo, null, parent );
       return getJobVars( jobMeta, fileName );
     }
     return new HashMap<>();
   }
 
+  private VariableSpace createProjectVariableSpace( String projectDir ) {
+    Variables parent = new Variables();
+    if ( projectDir != null && !projectDir.isEmpty() ) {
+      parent.setVariable( "projectDir", projectDir );
+      parent.setVariable( "PROJECT_DIR", projectDir );
+    }
+    return parent;
+  }
+
   private void filterInternalVariables( Map<String, String> variables ) {
+    variables.remove( "projectDir" );
+    variables.remove( "PROJECT_DIR" );
     /*Updating variables to remove based on the HideInternalVariable setting. If no other variables other than
     Internal variables, then it won't show the Internal variable screen.*/
     if ( ValueMetaString.convertStringToBoolean( System.getProperty( Const.HIDE_INTERNAL_VARIABLES,
