@@ -17,6 +17,8 @@ package org.pentaho.di.trans.steps.xbaseinput;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 
 import org.pentaho.di.core.Const;
 import org.pentaho.di.core.exception.KettleException;
@@ -30,6 +32,7 @@ import org.pentaho.di.core.row.value.ValueMetaDate;
 import org.pentaho.di.core.row.value.ValueMetaNumber;
 import org.pentaho.di.core.row.value.ValueMetaString;
 
+import com.linuxense.javadbf.DBFDataType;
 import com.linuxense.javadbf.DBFException;
 import com.linuxense.javadbf.DBFField;
 import com.linuxense.javadbf.DBFReader;
@@ -49,9 +52,7 @@ public class XBase {
   private DBFReader reader;
   private InputStream inputstream;
   private boolean error;
-  private byte[] datatype;
-
-  private static final byte FIELD_TYPE_I = 73;
+  private DBFDataType[] datatype;
 
   public XBase( LogChannelInterface log, String file_dbf ) {
     this.log = log;
@@ -70,11 +71,16 @@ public class XBase {
   }
 
   public void open() throws KettleException {
+    // keeping old default from previous version
+    open( StandardCharsets.ISO_8859_1 );
+  }
+
+  public void open( Charset charset ) throws KettleException {
     try {
       if ( inputstream == null ) {
         inputstream = new FileInputStream( dbfFile );
       }
-      reader = new DBFReader( inputstream );
+      reader = new DBFReader( inputstream, charset );
     } catch ( DBFException e ) {
       throw new KettleException( "Error opening DBF metadata", e );
     } catch ( IOException e ) {
@@ -82,16 +88,13 @@ public class XBase {
     }
   }
 
-  @SuppressWarnings( "fallthrough" )
   public RowMetaInterface getFields() throws KettleException {
     String debug = "get fields from XBase file";
     RowMetaInterface row = new RowMeta();
 
     try {
-      // Fetch all field information
-      //
       debug = "allocate data types";
-      datatype = new byte[reader.getFieldCount()];
+      datatype = new DBFDataType[reader.getFieldCount()];
 
       for ( int i = 0; i < reader.getFieldCount(); i++ ) {
         if ( log.isDebug() ) {
@@ -101,40 +104,36 @@ public class XBase {
         DBFField field = reader.getField( i );
         ValueMetaInterface value = null;
 
-        datatype[i] = field.getDataType();
+        datatype[i] = field.getType();
         switch ( datatype[i] ) {
-          case DBFField.FIELD_TYPE_M: // Memo
-            debug = "memo field";
-            if ( ( log != null ) && log.isDebug() ) {
+          case MEMO, CHARACTER -> {
+            if ( datatype[i] == DBFDataType.MEMO && log != null && log.isDebug() ) {
               log.logDebug( "Field #" + i + " is a memo-field! (" + field.getName() + ")" );
             }
-          case DBFField.FIELD_TYPE_C: // Character
-            // case DBFField.FIELD_TYPE_P: // Picture
             debug = "character field";
             value = new ValueMetaString( field.getName() );
-            value.setLength( field.getFieldLength() );
-            break;
-          case FIELD_TYPE_I: // Integer
-          case DBFField.FIELD_TYPE_N: // Numeric
-          case DBFField.FIELD_TYPE_F: // Float
+            value.setLength( field.getLength() );
+          }
+          case LONG, NUMERIC, FLOATING_POINT, DOUBLE -> {
             debug = "Number field";
             value = new ValueMetaNumber( field.getName() );
-            value.setLength( field.getFieldLength(), field.getDecimalCount() );
-            break;
-          case DBFField.FIELD_TYPE_L: // Logical
+            value.setLength( field.getLength(), field.getDecimalCount() );
+          }
+          case LOGICAL -> {
             debug = "Logical field";
             value = new ValueMetaBoolean( field.getName() );
             value.setLength( -1, -1 );
-            break;
-          case DBFField.FIELD_TYPE_D: // Date
+          }
+          case DATE, TIMESTAMP, TIMESTAMP_DBASE7 -> {
             debug = "Date field";
             value = new ValueMetaDate( field.getName() );
             value.setLength( -1, -1 );
-            break;
-          default:
-            if ( ( log != null ) && ( log.isDebug() ) ) {
+          }
+          default -> {
+            if ( log != null && log.isDebug() ) {
               log.logDebug( "Unknown Datatype" + datatype[i] );
             }
+          }
         }
 
         if ( value != null ) {
@@ -154,71 +153,21 @@ public class XBase {
 
   public Object[] getRow( Object[] r ) throws KettleException {
     try {
-      // Read the next record
-      //
       Object[] rowobj = reader.nextRecord();
-
-      // Are we at the end yet?
-      //
       if ( rowobj == null ) {
         return null;
       }
 
-      // Set the values in the row...
-      //
       for ( int i = 0; i < reader.getFieldCount(); i++ ) {
         switch ( datatype[i] ) {
-          case DBFField.FIELD_TYPE_M: // Memo
-            if ( rowobj[i] != null ) {
-              r[i] = rowobj[i];
-            }
-            break;
-          case DBFField.FIELD_TYPE_C: // Character
-            r[i] = Const.rtrim( (String) rowobj[i] );
-            break;
-          case FIELD_TYPE_I: // Numeric
-            try {
-              if ( rowobj[i] != null ) {
-                r[i] = ( (Integer) rowobj[i] ).doubleValue();
-              }
-            } catch ( NumberFormatException e ) {
-              throw new KettleException( "Error parsing field #"
-                + ( i + 1 ) + " : " + reader.getField( i ).getName(), e );
-            }
-            break;
-          case DBFField.FIELD_TYPE_N: // Numeric
-            // Convert to Double!!
-            try {
-              if ( rowobj[i] != null ) {
-                r[i] = rowobj[i];
-              }
-            } catch ( NumberFormatException e ) {
-              throw new KettleException( "Error parsing field #"
-                + ( i + 1 ) + " : " + reader.getField( i ).getName(), e );
-            }
-            break;
-          case DBFField.FIELD_TYPE_F: // Float
-            // Convert to double!!
-            try {
-              if ( rowobj[i] != null ) {
-                r[i] = new Double( (Float) rowobj[i] );
-              }
-            } catch ( NumberFormatException e ) {
-              throw new KettleException( "Error parsing field #"
-                + ( i + 1 ) + " : " + reader.getField( i ).getName(), e );
-            }
-            break;
-          case DBFField.FIELD_TYPE_L: // Logical
-            r[i] = rowobj[i];
-            break;
-          case DBFField.FIELD_TYPE_D: // Date
-            r[i] = rowobj[i];
-            break;
-          /*
-           * case DBFField.FIELD_TYPE_P: // Picture v.setValue( (String)rowobj[i] ); // Set to String at first... break;
-           */
-          default:
-            break;
+          case CHARACTER -> r[i] = Const.rtrim( (String) rowobj[i] );
+          case LONG, NUMERIC, FLOATING_POINT, DOUBLE ->
+            // javadbf returns BigDecimal for these; we keep converting to Double (ValueMetaNumber)
+            // rather than switching to ValueMetaBigNumber for backward compatibility.
+            r[i] = rowobj[i] != null ? ( (Number) rowobj[i] ).doubleValue() : null;
+          case MEMO, LOGICAL, DATE, TIMESTAMP, TIMESTAMP_DBASE7 -> r[i] = rowobj[i];
+          default -> {
+          }
         }
       }
     } catch ( DBFException e ) {
@@ -262,17 +211,6 @@ public class XBase {
       return getClass().getName();
     }
   }
-
-  /*
-   * public String getVersionInfo() { return reader.getHeader().getSignatureDesc(); }
-   */
-
-  /*
-   * public boolean setMemo(String memo_file) { try { if (reader.hasMemo()) { RandomAccessFile raf = new
-   * RandomAccessFile(memo_file, "r"); reader.setMemoFile(raf);
-   *
-   * // System.out.println("Memo set! "); } return true; } catch(Exception e) { return false; } }
-   */
 
   /**
    * @return the dbfFile

@@ -14,6 +14,8 @@
 
 package org.pentaho.di.trans.steps.xbaseinput;
 
+import java.nio.charset.Charset;
+
 import org.pentaho.di.core.Const;
 import org.pentaho.di.core.ResultFile;
 import org.pentaho.di.core.RowSet;
@@ -134,7 +136,7 @@ public class XBaseInput extends BaseStep implements StepInterface {
 
     // Possibly add a row number...
     if ( meta.isRowNrAdded() ) {
-      row[outputIndex++] = new Long( getLinesInput() );
+      row[outputIndex] = Long.valueOf( getLinesInput() );
     }
 
     putRow( data.outputRowMeta, row ); // fill the rowset(s). (wait for empty)
@@ -199,9 +201,10 @@ public class XBaseInput extends BaseStep implements StepInterface {
     try {
       data.xbi = new XBase( log, KettleVFS.getInputStream( data.file_dbf ) );
       data.xbi.setDbfFile( data.file_dbf.getName().getURI() );
-      data.xbi.open();
       if ( !Utils.isEmpty( meta.getCharactersetName() ) ) {
-        data.xbi.getReader().setCharactersetName( meta.getCharactersetName() );
+        data.xbi.open( Charset.forName( meta.getCharactersetName() ) );
+      } else {
+        data.xbi.open();
       }
 
       logBasic( BaseMessages.getString( PKG, "XBaseInput.Log.OpenedXBaseFile" ) + " : [" + data.xbi + "]" );
