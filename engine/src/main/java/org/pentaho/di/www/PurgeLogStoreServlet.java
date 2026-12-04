@@ -37,6 +37,7 @@ public class PurgeLogStoreServlet extends BaseHttpServlet implements CartePlugin
   private static final long serialVersionUID = 7824619234871623481L;
 
   public static final String CONTEXT_PATH = "/kettle/purgeLogStore";
+  private static final String ERROR_UNEXPECTED = "PurgeLogStoreServlet.Error.Unexpected";
 
   public PurgeLogStoreServlet() {
   }
@@ -113,9 +114,9 @@ public class PurgeLogStoreServlet extends BaseHttpServlet implements CartePlugin
       logBasic( message );
       writeResponse( response, HttpServletResponse.SC_OK, WebResult.STRING_OK, useXML, message );
     } catch ( Exception e ) {
-      logError( BaseMessages.getString( PKG, "PurgeLogStoreServlet.Error.Unexpected" ), e );
+      logError( BaseMessages.getString( PKG, ERROR_UNEXPECTED ), e );
       writeResponse( response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, WebResult.STRING_ERROR, useXML,
-        BaseMessages.getString( PKG, "PurgeLogStoreServlet.Error.Unexpected" ) );
+        BaseMessages.getString( PKG, ERROR_UNEXPECTED ) );
     }
   }
 
@@ -212,7 +213,7 @@ public class PurgeLogStoreServlet extends BaseHttpServlet implements CartePlugin
         out.println( "</HTML>" );
       }
     } catch ( IOException e ) {
-      logError( BaseMessages.getString( PKG, "PurgeLogStoreServlet.Error.Unexpected" ), e );
+      logError( BaseMessages.getString( PKG, ERROR_UNEXPECTED ), e );
     }
   }
 

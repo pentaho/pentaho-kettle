@@ -498,4 +498,98 @@ public class CarteSingletonTest {
       scheduler.shutdownNow();
     }
   }
+
+  @Test
+  public void testPurgeTimerHandlesRepoCleanupErrorsNonExpiredAndJobExceptions() throws Exception {
+    SlaveServerConfig config = new SlaveServerConfig();
+    config.setObjectTimeoutMinutes( 5 );
+    LogChannelInterface log = mock( LogChannelInterface.class );
+
+    // Transformation with repo cleanup failure (still gets removed from map)
+    Trans repoErrTrans = mock( Trans.class );
+    TransMeta repoErrTransMeta = mock( TransMeta.class );
+    when( repoErrTrans.isFinished() ).thenReturn( true );
+    when( repoErrTrans.getLogDate() ).thenReturn( new Date( System.currentTimeMillis() - TimeUnit.MINUTES.toMillis( 10 ) ) );
+    when( repoErrTrans.getRepository() ).thenReturn( mock( Repository.class ) );
+    when( repoErrTrans.getTransMeta() ).thenReturn( repoErrTransMeta );
+    doThrow( new RuntimeException( "trans repo error" ) ).when( repoErrTransMeta ).setRepository( null );
+
+    // Non-expired and null-logDate transformations (skipped)
+    Trans freshTrans = mock( Trans.class );
+    when( freshTrans.isStopped() ).thenReturn( true );
+    when( freshTrans.getLogDate() ).thenReturn( new Date() );
+
+    Trans nullDateTrans = mock( Trans.class );
+    when( nullDateTrans.isFinished() ).thenReturn( true );
+    when( nullDateTrans.getLogDate() ).thenReturn( null );
+
+    CountDownLatch transPurged = new CountDownLatch( 1 );
+    TransformationMap transMap = new TransformationMap() {
+      @Override
+      public void removeTransformation( CarteObjectEntry entry ) {
+        super.removeTransformation( entry );
+        if ( "repo-err-trans".equals( entry.getName() ) ) {
+          transPurged.countDown();
+        }
+      }
+    };
+    transMap.addTransformation( "repo-err-trans", "t-1", repoErrTrans, mock( TransConfiguration.class ) );
+    transMap.addTransformation( "fresh-trans", "t-2", freshTrans, mock( TransConfiguration.class ) );
+    transMap.addTransformation( "null-date-trans", "t-3", nullDateTrans, mock( TransConfiguration.class ) );
+
+    // Job that throws in isFinished(), plus job with repo cleanup error, plus non-expired & null-logDate jobs
+    Job throwingJob = mock( Job.class );
+    when( throwingJob.isFinished() ).thenThrow( new RuntimeException( "job state error" ) );
+
+    Job repoErrJob = mock( Job.class );
+    JobMeta repoErrJobMeta = mock( JobMeta.class );
+    when( repoErrJob.isFinished() ).thenReturn( true );
+    when( repoErrJob.getLogDate() ).thenReturn( new Date( System.currentTimeMillis() - TimeUnit.MINUTES.toMillis( 10 ) ) );
+    when( repoErrJob.getRep() ).thenReturn( mock( Repository.class ) );
+    when( repoErrJob.getJobMeta() ).thenReturn( repoErrJobMeta );
+    doThrow( new RuntimeException( "job repo error" ) ).when( repoErrJobMeta ).setRepository( null );
+
+    Job freshJob = mock( Job.class );
+    when( freshJob.isStopped() ).thenReturn( true );
+    when( freshJob.getLogDate() ).thenReturn( new Date() );
+
+    Job nullDateJob = mock( Job.class );
+    when( nullDateJob.isFinished() ).thenReturn( true );
+    when( nullDateJob.getLogDate() ).thenReturn( null );
+
+    CountDownLatch jobPurged = new CountDownLatch( 1 );
+    JobMap jobMap = new JobMap() {
+      @Override
+      public synchronized void removeJob( CarteObjectEntry entry ) {
+        super.removeJob( entry );
+        if ( "repo-err-job".equals( entry.getName() ) ) {
+          jobPurged.countDown();
+        }
+      }
+    };
+    jobMap.addJob( "throwing-job", "j-0", throwingJob, mock( JobConfiguration.class ) );
+    jobMap.addJob( "repo-err-job", "j-1", repoErrJob, mock( JobConfiguration.class ) );
+    jobMap.addJob( "fresh-job", "j-2", freshJob, mock( JobConfiguration.class ) );
+    jobMap.addJob( "null-date-job", "j-3", nullDateJob, mock( JobConfiguration.class ) );
+
+    ScheduledExecutorService scheduler =
+      CarteSingleton.installPurgeTimer( config, log, transMap, jobMap, 10L, 40L );
+    assertNotNull( scheduler );
+    try {
+      assertTrue( transPurged.await( 2, TimeUnit.SECONDS ) );
+      assertTrue( jobPurged.await( 2, TimeUnit.SECONDS ) );
+      assertNotNull( transMap.getTransformation( "fresh-trans" ) );
+      assertNotNull( transMap.getTransformation( "null-date-trans" ) );
+      assertNotNull( jobMap.getJob( "fresh-job" ) );
+      assertNotNull( jobMap.getJob( "null-date-job" ) );
+      verify( log, atLeastOnce() ).logError( contains( "Error cleaning up repository resources for transformation" ),
+        any( Exception.class ) );
+      verify( log, atLeastOnce() ).logError( contains( "Error cleaning up repository resources for job" ),
+        any( Exception.class ) );
+      verify( log, atLeastOnce() ).logError( contains( "Error purging job throwing-job" ),
+        any( Throwable.class ) );
+    } finally {
+      scheduler.shutdownNow();
+    }
+  }
 }

@@ -288,4 +288,34 @@ public class PurgeLogStoreServletTest {
     assertTrue( defaultServlet.getService().startsWith( PurgeLogStoreServlet.CONTEXT_PATH ) );
     assertFalse( defaultServlet.toString().isEmpty() );
   }
+
+  @Test
+  public void testMalformedOriginHttpsDefaultPortAndIoExceptionHandled() throws Exception {
+    // Malformed Origin header -> 403 Forbidden
+    HttpServletRequest malformedReq = mockRequest( "Y", null, null );
+    when( malformedReq.getHeader( "Origin" ) ).thenReturn( "not a valid uri ://" );
+    StringWriter outMalformed = new StringWriter();
+    HttpServletResponse respMalformed = mock( HttpServletResponse.class );
+    when( respMalformed.getWriter() ).thenReturn( new PrintWriter( outMalformed ) );
+    servlet.doPost( malformedReq, respMalformed );
+    verify( respMalformed ).setStatus( HttpServletResponse.SC_FORBIDDEN );
+
+    // Same-origin HTTPS with implicit default port 443 -> 200 OK
+    HttpServletRequest httpsReq = mockRequest( "Y", null, null );
+    when( httpsReq.getHeader( "Origin" ) ).thenReturn( "https://carte.example.com" );
+    when( httpsReq.getScheme() ).thenReturn( "https" );
+    when( httpsReq.getServerName() ).thenReturn( "carte.example.com" );
+    when( httpsReq.getServerPort() ).thenReturn( 443 );
+    StringWriter outHttps = new StringWriter();
+    HttpServletResponse respHttps = mock( HttpServletResponse.class );
+    when( respHttps.getWriter() ).thenReturn( new PrintWriter( outHttps ) );
+    servlet.doPost( httpsReq, respHttps );
+    verify( respHttps ).setStatus( HttpServletResponse.SC_OK );
+
+    // IOException from response.getWriter() is caught and logged cleanly without propagating
+    HttpServletResponse ioErrResp = mock( HttpServletResponse.class );
+    when( ioErrResp.getWriter() ).thenThrow( new java.io.IOException( "broken pipe" ) );
+    servlet.doPost( mockRequest( "Y", null, null ), ioErrResp );
+    verify( ioErrResp ).setStatus( HttpServletResponse.SC_OK );
+  }
 }
