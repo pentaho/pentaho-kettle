@@ -27,12 +27,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
-import java.util.Timer;
-import java.util.TimerTask;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * This class keeps track of all LoggingObjects that implement the LoggingObjectInterface which register with the
@@ -68,8 +68,8 @@ public class LoggingRegistry {
   private int maxSize;
   private static final int DEFAULT_MAX_SIZE = 10000;
 
-  /** Timer object that executes Purge method based on purgeTimeout. **/
-  private Timer purgeTimer;
+  /** Scheduled executor that executes Purge method based on purgeTimeout. **/
+  private ScheduledExecutorService purgeExecutor;
   private int purgeTimeout;
   private static final int DEFAULT_PURGE_TIMER = 60000;
 
@@ -463,10 +463,9 @@ public class LoggingRegistry {
       purgeTimerCount = 0;
       purgedObjectCount = 0;
 
-      if ( purgeTimer != null ) {
-        purgeTimer.cancel();
-        purgeTimer.purge();
-        purgeTimer = new Timer( "LoggingRegistryPurgeTimer", true );
+      if ( purgeExecutor != null ) {
+        purgeExecutor.shutdownNow();
+        purgeExecutor = null;
         installPurgeTimer();
       }
     }
@@ -488,7 +487,7 @@ public class LoggingRegistry {
 
         // Let's start by cleaning the Registry's PurgeQueue by removing already purged objects
         // If this is not done, these objects will not be able to be garbage collected!
-        registerPurgeQueue.removeIf( it -> !map.containsKey( it.getLogChannelId() ) );
+        registerPurgeQueue.removeIf( it -> it == null || it.getLogChannelId() == null || !map.containsKey( it.getLogChannelId() ) );
 
         // The goal is to drop the size to 90% of the maximum configured or, if higher, 110% of the currently
         // "active" channels (the extra 10% is to not completely eradicate all other objects)
@@ -540,7 +539,7 @@ public class LoggingRegistry {
     // Remove an item from the Queue and attempt to remove it.
     LoggingObjectInterface obj = registerPurgeQueue.poll();
 
-    if ( obj != null && !obj.getLogChannelId().isEmpty()  ) {
+    if ( obj != null && obj.getLogChannelId() != null && !obj.getLogChannelId().isEmpty() ) {
 
       String objId = obj.getLogChannelId();
 
@@ -579,11 +578,19 @@ public class LoggingRegistry {
    * @param msg string to log.
    */
   private void logError( String msg ) {
+    logError( msg, null );
+  }
+
+  private void logError( String msg, Throwable t ) {
     try {
       if ( KettleLogStore.isInitialized() ) {
-        LogChannel.GENERAL.logError( msg );
+        if ( t != null ) {
+          LogChannel.GENERAL.logError( msg, t );
+        } else {
+          LogChannel.GENERAL.logError( msg );
+        }
       }
-    } catch ( RuntimeException ignored ) {
+    } catch ( Throwable ignored ) {
       // Ignore this can occur if LogStore is not ready.
     }
   }
@@ -605,28 +612,29 @@ public class LoggingRegistry {
   /**
    * Setups and schedules the PurgeTimer task.
    */
-  private void  installPurgeTimer( ) {
-
-    if ( purgeTimer == null ) {
-      purgeTimer = new Timer( "LoggingRegistryPurgeTimer", true );
+  private void installPurgeTimer() {
+    if ( purgeExecutor != null ) {
+      purgeExecutor.shutdownNow();
     }
 
-    final AtomicBoolean busy = new AtomicBoolean( false );
+    long delayMs = purgeTimeout > 0 ? purgeTimeout : DEFAULT_PURGE_TIMER;
+    purgeExecutor = Executors.newSingleThreadScheduledExecutor( r -> {
+      Thread thread = new Thread( r, "LoggingRegistryPurgeTimer" );
+      thread.setDaemon( true );
+      thread.setUncaughtExceptionHandler( ( t, e ) ->
+        logError( "Uncaught error in " + t.getName() + " thread", e ) );
+      return thread;
+    } );
 
-    TimerTask timerTask = new TimerTask() {
-      public void run() {
-        if ( busy.compareAndSet( false, true ) ) {
-          try {
-            purgeRegistry();
-            purgeTimerCount++;
-
-          } finally {
-            busy.set( false );
-          }
-        }
+    Runnable purgeTask = () -> {
+      try {
+        purgeRegistry();
+        purgeTimerCount++;
+      } catch ( Throwable t ) {
+        logError( "Unexpected error during LoggingRegistry purge cycle", t );
       }
     };
-    purgeTimer.schedule( timerTask, purgeTimeout, purgeTimeout );
+    purgeExecutor.scheduleWithFixedDelay( purgeTask, delayMs, delayMs, TimeUnit.MILLISECONDS );
   }
 
 
@@ -707,8 +715,18 @@ public class LoggingRegistry {
    * @return object hashcode.
    */
   @VisibleForTesting
-  int getTimerHashCode( ) {
-    return purgeTimer.hashCode();
+  int getTimerHashCode() {
+    return purgeExecutor != null ? purgeExecutor.hashCode() : 0;
+  }
+
+  @VisibleForTesting
+  int getPurgeTimerCount() {
+    return purgeTimerCount;
+  }
+
+  @VisibleForTesting
+  void enqueueForPurge( LoggingObjectInterface obj ) {
+    registerPurgeQueue.add( obj );
   }
 
   @VisibleForTesting

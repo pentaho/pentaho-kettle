@@ -15,10 +15,10 @@
 package org.pentaho.di.core.logging;
 
 import java.io.PrintStream;
-import java.util.Date;
 import java.util.List;
-import java.util.Timer;
-import java.util.TimerTask;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.pentaho.di.core.Const;
@@ -31,9 +31,11 @@ public class KettleLogStore {
 
   private static KettleLogStore store;
 
+  private static final long DEFAULT_CLEANER_INTERVAL_MS = 10000L;
+
   private LoggingBuffer appender;
 
-  private Timer logCleanerTimer;
+  private ScheduledExecutorService logCleanerExecutor;
 
   private static AtomicBoolean initialized = new AtomicBoolean( false );
 
@@ -69,28 +71,50 @@ public class KettleLogStore {
   }
 
   public void replaceLogCleaner( final int maxLogTimeoutMinutes ) {
-    if ( logCleanerTimer != null ) {
-      logCleanerTimer.cancel();
+    replaceLogCleaner( maxLogTimeoutMinutes, DEFAULT_CLEANER_INTERVAL_MS, DEFAULT_CLEANER_INTERVAL_MS );
+  }
+
+  synchronized ScheduledExecutorService replaceLogCleaner( final int maxLogTimeoutMinutes,
+                                                           final long initialDelayMs, final long periodMs ) {
+    if ( logCleanerExecutor != null ) {
+      logCleanerExecutor.shutdownNow();
     }
-    logCleanerTimer = new Timer( true );
 
-    TimerTask timerTask = new TimerTask() {
-      @Override
-      public void run() {
+    logCleanerExecutor = Executors.newSingleThreadScheduledExecutor( r -> {
+      Thread thread = new Thread( r, "KettleLogStoreCleaner" );
+      thread.setDaemon( true );
+      thread.setUncaughtExceptionHandler( ( t, e ) -> logCleanerError( "Uncaught error in " + t.getName() + " thread", e ) );
+      return thread;
+    } );
 
-        if ( maxLogTimeoutMinutes > 0 ) {
-          long minTimeBoundary = new Date().getTime() - maxLogTimeoutMinutes * 60 * 1000;
+    Runnable cleanerTask = () -> {
+      try {
+        LoggingBuffer currentAppender = appender;
+        if ( maxLogTimeoutMinutes > 0 && currentAppender != null ) {
+          long minTimeBoundary = System.currentTimeMillis() - maxLogTimeoutMinutes * 60_000L;
 
           // Remove all the old lines.
-          appender.removeBufferLinesBefore( minTimeBoundary );
+          currentAppender.removeBufferLinesBefore( minTimeBoundary );
         }
+      } catch ( Throwable t ) {
+        logCleanerError( "Unexpected error during KettleLogStore cleanup cycle", t );
       }
     };
 
-    // Clean out the rows every 10 seconds to get a nice steady purge operation...
+    // Clean out the rows periodically to get a nice steady purge operation...
     //
-    logCleanerTimer.schedule( timerTask, 10000, 10000 );
+    logCleanerExecutor.scheduleWithFixedDelay( cleanerTask, initialDelayMs, periodMs, TimeUnit.MILLISECONDS );
+    return logCleanerExecutor;
+  }
 
+  private static void logCleanerError( String message, Throwable t ) {
+    try {
+      if ( isInitialized() ) {
+        LogChannel.GENERAL.logError( message, t );
+      }
+    } catch ( Throwable ignored ) {
+      // Avoid recursive logging failures terminating the cleaner task
+    }
   }
 
   /**
@@ -260,9 +284,9 @@ public class KettleLogStore {
   public void reset() {
     if ( initialized.compareAndSet( true, false ) ) {
       appender = null;
-      if ( logCleanerTimer != null ) {
-        logCleanerTimer.cancel();
-        logCleanerTimer = null;
+      if ( logCleanerExecutor != null ) {
+        logCleanerExecutor.shutdownNow();
+        logCleanerExecutor = null;
       }
       store = null;
     }

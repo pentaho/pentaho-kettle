@@ -36,6 +36,8 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThat;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @RunWith( MockitoJUnitRunner.class )
 public class LoggingRegistryTest {
@@ -363,5 +365,58 @@ public class LoggingRegistryTest {
     childrenMap.put( "8a7d5e5e-ef7b-4c5d-9e41-92f46aa84a79", new ArrayList<>( Arrays.asList( "ee723784-6875-4055-8be9-504f0c4bfb9e", "92d7d8f7-0cb8-416c-b728-a1d7fb998b8f" ) ) );
 
     return childrenMap;
+  }
+
+  @Test
+  public void testPurgeRegistryHandlesNullLogChannelIdSafely() {
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 10 );
+    loggingRegistry.reset();
+
+    LoggingObjectInterface nullIdObj = mock( LoggingObjectInterface.class );
+    when( nullIdObj.getLogChannelId() ).thenReturn( null );
+    loggingRegistry.enqueueForPurge( nullIdObj );
+
+    populateLoggingRegistry( 15, loggingRegistry, true, false );
+
+    // Should not throw NPE when purging with a null logChannelId entry in the queue
+    loggingRegistry.invokePurge();
+    assertThat( loggingRegistry.getRegistryMapSize(), lessThan( 10 ) );
+    assertTrue( loggingRegistry.getPurgedObjectCount() > 0 );
+  }
+
+  @Test
+  public void testPurgeTimerSurvivesUncaughtExceptionAndContinuesPurging() throws Exception {
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.setMaxSize( 10 );
+    loggingRegistry.setPurgeTimeout( 30 );
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.reset();
+
+    try {
+      // Inject a hostile LoggingObjectInterface that throws on getLogChannelId() during the first purge cycle
+      LoggingObjectInterface throwingObj = mock( LoggingObjectInterface.class );
+      when( throwingObj.getLogChannelId() )
+        .thenThrow( new RuntimeException( "Simulated registry purge failure" ) )
+        .thenReturn( null );
+      loggingRegistry.enqueueForPurge( throwingObj );
+      populateLoggingRegistry( 15, loggingRegistry, true, false );
+
+      // Wait for at least two scheduled purge cycles so the second cycle succeeds after the first throws
+      long deadline = System.currentTimeMillis() + 3000L;
+      while ( System.currentTimeMillis() < deadline && loggingRegistry.getRegistryMapSize() >= 10 ) {
+        Thread.sleep( 25L );
+      }
+
+      assertThat( "ScheduledExecutorService should survive an exception and purge on subsequent cycle",
+        loggingRegistry.getRegistryMapSize(), lessThan( 10 ) );
+      assertTrue( "Purge timer should have completed subsequent cycle(s)",
+        loggingRegistry.getPurgeTimerCount() >= 1 );
+    } finally {
+      loggingRegistry.setPurgeTimeout( 60000 );
+      loggingRegistry.reset();
+    }
   }
 }
