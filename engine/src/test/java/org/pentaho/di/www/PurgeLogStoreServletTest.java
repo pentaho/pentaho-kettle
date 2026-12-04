@@ -318,4 +318,34 @@ public class PurgeLogStoreServletTest {
     servlet.doPost( mockRequest( "Y", null, null ), ioErrResp );
     verify( ioErrResp ).setStatus( HttpServletResponse.SC_OK );
   }
+
+  @Test
+  public void testNonJettyDispatcherRoutesPostThroughDoGetAndRejectsGet() throws Exception {
+    PurgeLogStoreServlet nonJettyServlet = new PurgeLogStoreServlet();
+    nonJettyServlet.setJettyMode( false );
+    appendLine( "ch-dispatch", "dispatched line", System.currentTimeMillis() );
+
+    // GET via CarteServlet dispatcher -> 405 Method Not Allowed
+    HttpServletRequest getReq = mock( HttpServletRequest.class );
+    when( getReq.getMethod() ).thenReturn( "GET" );
+    when( getReq.getParameter( "xml" ) ).thenReturn( "Y" );
+    StringWriter outGet = new StringWriter();
+    HttpServletResponse respGet = mock( HttpServletResponse.class );
+    when( respGet.getWriter() ).thenReturn( new PrintWriter( outGet ) );
+    nonJettyServlet.doGet( getReq, respGet );
+    verify( respGet ).setStatus( HttpServletResponse.SC_METHOD_NOT_ALLOWED );
+    assertEquals( 1, KettleLogStore.getAppender().size() );
+
+    // POST routed through CarteServlet to plugin.doGet() -> forwarded to doPost() -> 200 OK
+    HttpServletRequest postReq = mock( HttpServletRequest.class );
+    when( postReq.getMethod() ).thenReturn( "POST" );
+    when( postReq.getParameter( "xml" ) ).thenReturn( "Y" );
+    StringWriter outPost = new StringWriter();
+    HttpServletResponse respPost = mock( HttpServletResponse.class );
+    when( respPost.getWriter() ).thenReturn( new PrintWriter( outPost ) );
+    nonJettyServlet.doGet( postReq, respPost );
+    verify( respPost ).setStatus( HttpServletResponse.SC_OK );
+    assertTrue( outPost.toString().contains( "<result>OK</result>" ) );
+    assertTrue( KettleLogStore.getAppender().getBuffer( "ch-dispatch", false ).toString().isEmpty() );
+  }
 }

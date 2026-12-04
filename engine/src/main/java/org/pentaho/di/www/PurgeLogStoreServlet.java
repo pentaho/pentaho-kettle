@@ -48,6 +48,11 @@ public class PurgeLogStoreServlet extends BaseHttpServlet implements CartePlugin
 
   @Override
   public void doGet( HttpServletRequest request, HttpServletResponse response ) {
+    // Non-Jetty dispatchers (e.g. CarteServlet) route POST requests to plugin.doGet()
+    if ( "POST".equalsIgnoreCase( request.getMethod() ) ) {
+      doPost( request, response );
+      return;
+    }
     rejectMethodNotAllowed( request, response );
   }
 
