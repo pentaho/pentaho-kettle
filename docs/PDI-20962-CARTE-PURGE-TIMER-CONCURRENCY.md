@@ -59,16 +59,16 @@ All three background purge timers are migrated from `java.util.Timer` to named d
 
 ```mermaid
 flowchart TD
-  Tick["ScheduledExecutorService tick (scheduleWithFixedDelay)"] --> OuterTry["runPurgeCycle() — outer try/catch (Throwable)"]
+  Tick["ScheduledExecutorService tick (scheduleWithFixedDelay)"] --> OuterTry["runPurgeCycle() - outer try/catch (Throwable)"]
   OuterTry --> TransLoop["For each entry in TransformationMap snapshot"]
-  TransLoop --> TransTry["purgeStaleTransformation() — per-entry try/catch (Exception)"]
-  TransTry -->|null-safe lookup / local logDate| TransClean["clearTransformationRepository() + remove + discardLines"]
-  TransTry -->|exception on 1 entry| LogTransErr["logPurgeError() -> continue to next entry"]
+  TransLoop --> TransTry["purgeStaleTransformation() - per-entry try/catch (Exception)"]
+  TransTry -->|"null-safe lookup / local logDate"| TransClean["clearTransformationRepository() + remove + discardLines"]
+  TransTry -->|"exception on 1 entry"| LogTransErr["logPurgeError() -> continue to next entry"]
   TransLoop --> JobLoop["For each entry in JobMap snapshot"]
-  JobLoop --> JobTry["purgeStaleJob() — per-entry try/catch (Exception)"]
-  JobTry -->|local job.getLogChannelId() / local logDate| JobClean["removeFileWriterBuffer + clearJobRepository() + remove + discardLines"]
-  JobTry -->|exception on 1 entry| LogJobErr["logPurgeError() -> continue to next entry"]
-  OuterTry -->|Error / unexpected Throwable| LogOuterErr["logPurgeError() (defensively wrapped)"]
+  JobLoop --> JobTry["purgeStaleJob() - per-entry try/catch (Exception)"]
+  JobTry -->|"local job logChannelId / local logDate"| JobClean["removeFileWriterBuffer + clearJobRepository() + remove + discardLines"]
+  JobTry -->|"exception on 1 entry"| LogJobErr["logPurgeError() -> continue to next entry"]
+  OuterTry -->|"Error / unexpected Throwable"| LogOuterErr["logPurgeError() (defensively wrapped)"]
   LogOuterErr --> NextTick["Future scheduled cycles continue uninterrupted"]
   JobLoop --> NextTick
 ```
