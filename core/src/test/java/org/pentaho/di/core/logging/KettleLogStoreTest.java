@@ -45,7 +45,7 @@ public class KettleLogStoreTest {
       @Override
       public void removeBufferLinesBefore( long minTimeBoundary ) {
         if ( invocations.incrementAndGet() == 1 ) {
-          throw new RuntimeException( "Simulated cleaner failure" );
+          throw new AssertionError( "Simulated cleaner Error" );
         }
         super.removeBufferLinesBefore( minTimeBoundary );
         purgedLatch.countDown();

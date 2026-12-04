@@ -149,14 +149,7 @@ public class CarteSingleton {
         return thread;
       } );
 
-      Runnable purgeTask = () -> {
-        try {
-          purgeStaleObjects( objectTimeout, log, transformationMap, jobMap );
-        } catch ( Exception e ) {
-          // Catch Exception so ScheduledExecutorService never suppresses future purge cycles
-          logPurgeError( log, "Unexpected error during Carte purge cycle", e );
-        }
-      };
+      Runnable purgeTask = () -> runPurgeCycle( objectTimeout, log, transformationMap, jobMap );
 
       // Search for stale objects periodically (fixed delay guarantees no overlapping runs):
       //
@@ -166,10 +159,21 @@ public class CarteSingleton {
     return null;
   }
 
-  private static void logPurgeError( LogChannelInterface log, String message, Exception e ) {
+  @SuppressWarnings( "java:S1181" ) // ScheduledExecutorService suppresses future runs if any Throwable escapes
+  private static void runPurgeCycle( int objectTimeout, LogChannelInterface log,
+                                     TransformationMap transformationMap, JobMap jobMap ) {
     try {
-      log.logError( message, e );
-    } catch ( Exception ignored ) {
+      purgeStaleObjects( objectTimeout, log, transformationMap, jobMap );
+    } catch ( Throwable t ) {
+      logPurgeError( log, "Unexpected error during Carte purge cycle", t );
+    }
+  }
+
+  @SuppressWarnings( "java:S1181" ) // Logging listener failures must not terminate the scheduled purge task
+  private static void logPurgeError( LogChannelInterface log, String message, Throwable t ) {
+    try {
+      log.logError( message, t );
+    } catch ( Throwable ignored ) {
       // Avoid letting logging errors terminate the scheduled task
     }
   }

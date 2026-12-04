@@ -467,7 +467,7 @@ public class CarteSingletonTest {
       @Override
       public List<CarteObjectEntry> getTransformationObjects() {
         if ( failFirstCycle.compareAndSet( true, false ) ) {
-          throw new RuntimeException( "Simulated transient failure during purge" );
+          throw new AssertionError( "Simulated transient Error during purge" );
         }
         return super.getTransformationObjects();
       }
@@ -493,7 +493,7 @@ public class CarteSingletonTest {
         afterErrorPurged.await( 2, TimeUnit.SECONDS ) );
       assertNull( jobMap.getJob( "after-error-job" ) );
       verify( log, atLeastOnce() ).logError( contains( "Unexpected error during Carte purge cycle" ),
-        any( Exception.class ) );
+        any( Throwable.class ) );
     } finally {
       scheduler.shutdownNow();
     }

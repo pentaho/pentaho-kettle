@@ -86,7 +86,7 @@ public class PurgeLogStoreServletTest {
     HttpServletResponse resp = mock( HttpServletResponse.class );
     when( resp.getWriter() ).thenReturn( new PrintWriter( out ) );
 
-    servlet.doGet( mockRequest( "Y", null, null ), resp );
+    servlet.doPost( mockRequest( "Y", null, null ), resp );
 
     InOrder order = inOrder( resp );
     order.verify( resp ).setStatus( HttpServletResponse.SC_OK );
@@ -107,7 +107,7 @@ public class PurgeLogStoreServletTest {
     HttpServletResponse resp = mock( HttpServletResponse.class );
     when( resp.getWriter() ).thenReturn( new PrintWriter( out ) );
 
-    servlet.doGet( mockRequest( null, null, null ), resp );
+    servlet.doPost( mockRequest( null, null, null ), resp );
 
     InOrder order = inOrder( resp );
     order.verify( resp ).setStatus( HttpServletResponse.SC_OK );
@@ -130,7 +130,7 @@ public class PurgeLogStoreServletTest {
     HttpServletResponse resp = mock( HttpServletResponse.class );
     when( resp.getWriter() ).thenReturn( new PrintWriter( out ) );
 
-    servlet.doGet( mockRequest( "Y", null, "5" ), resp );
+    servlet.doPost( mockRequest( "Y", null, "5" ), resp );
 
     verify( resp ).setStatus( HttpServletResponse.SC_OK );
     assertTrue( out.toString().contains( "<result>OK</result>" ) );
@@ -157,7 +157,7 @@ public class PurgeLogStoreServletTest {
     HttpServletResponse resp = mock( HttpServletResponse.class );
     when( resp.getWriter() ).thenReturn( new PrintWriter( out ) );
 
-    servlet.doGet( mockRequest( "Y", parentId, null ), resp );
+    servlet.doPost( mockRequest( "Y", parentId, null ), resp );
 
     verify( resp ).setStatus( HttpServletResponse.SC_OK );
     assertTrue( out.toString().contains( "<result>OK</result>" ) );
@@ -175,7 +175,7 @@ public class PurgeLogStoreServletTest {
     HttpServletResponse resp = mock( HttpServletResponse.class );
     when( resp.getWriter() ).thenReturn( new PrintWriter( out ) );
 
-    servlet.doGet( mockRequest( "Y", null, "-5" ), resp );
+    servlet.doPost( mockRequest( "Y", null, "-5" ), resp );
 
     verify( resp ).setStatus( HttpServletResponse.SC_BAD_REQUEST );
     assertTrue( out.toString().contains( "<result>ERROR</result>" ) );
@@ -187,11 +187,71 @@ public class PurgeLogStoreServletTest {
     HttpServletResponse resp = mock( HttpServletResponse.class );
     when( resp.getWriter() ).thenReturn( new PrintWriter( out ) );
 
-    servlet.doGet( mockRequest( null, null, "<script>alert(1)</script>" ), resp );
+    servlet.doPost( mockRequest( null, null, "<script>alert(1)</script>" ), resp );
 
     verify( resp ).setStatus( HttpServletResponse.SC_BAD_REQUEST );
     assertFalse( out.toString().contains( "<script>" ) );
     assertTrue( out.toString().contains( "Invalid olderThanMinutes" ) );
+  }
+
+  @Test
+  public void testGetHeadPutDeleteRejectedWithMethodNotAllowed() throws Exception {
+    appendLine( "ch-safe", "must remain", System.currentTimeMillis() );
+
+    for ( int i = 0; i < 4; i++ ) {
+      StringWriter out = new StringWriter();
+      HttpServletResponse resp = mock( HttpServletResponse.class );
+      when( resp.getWriter() ).thenReturn( new PrintWriter( out ) );
+      HttpServletRequest req = mockRequest( "Y", null, null );
+
+      if ( i == 0 ) {
+        servlet.doGet( req, resp );
+      } else if ( i == 1 ) {
+        servlet.doHead( req, resp );
+      } else if ( i == 2 ) {
+        servlet.doPut( req, resp );
+      } else {
+        servlet.doDelete( req, resp );
+      }
+
+      verify( resp ).setHeader( "Allow", "POST" );
+      verify( resp ).setStatus( HttpServletResponse.SC_METHOD_NOT_ALLOWED );
+      assertTrue( out.toString().contains( "<result>ERROR</result>" ) );
+    }
+    assertEquals( 1, KettleLogStore.getAppender().size() );
+  }
+
+  @Test
+  public void testCrossOriginPostRejectedAndSameOriginAllowed() throws Exception {
+    appendLine( "ch-origin", "line", System.currentTimeMillis() );
+
+    HttpServletRequest crossOriginReq = mockRequest( "Y", null, null );
+    when( crossOriginReq.getHeader( "Origin" ) ).thenReturn( "https://evil.example.com" );
+    when( crossOriginReq.getScheme() ).thenReturn( "http" );
+    when( crossOriginReq.getServerName() ).thenReturn( "localhost" );
+    when( crossOriginReq.getServerPort() ).thenReturn( 8080 );
+
+    StringWriter outForbidden = new StringWriter();
+    HttpServletResponse respForbidden = mock( HttpServletResponse.class );
+    when( respForbidden.getWriter() ).thenReturn( new PrintWriter( outForbidden ) );
+
+    servlet.doPost( crossOriginReq, respForbidden );
+    verify( respForbidden ).setStatus( HttpServletResponse.SC_FORBIDDEN );
+    assertEquals( 1, KettleLogStore.getAppender().size() );
+
+    HttpServletRequest sameOriginReq = mockRequest( "Y", null, null );
+    when( sameOriginReq.getHeader( "Origin" ) ).thenReturn( "http://localhost:8080" );
+    when( sameOriginReq.getScheme() ).thenReturn( "http" );
+    when( sameOriginReq.getServerName() ).thenReturn( "localhost" );
+    when( sameOriginReq.getServerPort() ).thenReturn( 8080 );
+
+    StringWriter outOk = new StringWriter();
+    HttpServletResponse respOk = mock( HttpServletResponse.class );
+    when( respOk.getWriter() ).thenReturn( new PrintWriter( outOk ) );
+
+    servlet.doPost( sameOriginReq, respOk );
+    verify( respOk ).setStatus( HttpServletResponse.SC_OK );
+    assertTrue( KettleLogStore.getAppender().getBuffer( "ch-origin", false ).toString().isEmpty() );
   }
 
   @Test
@@ -200,7 +260,7 @@ public class PurgeLogStoreServletTest {
     when( req.getContextPath() ).thenReturn( "/other/path" );
     HttpServletResponse resp = mock( HttpServletResponse.class );
 
-    servlet.doGet( req, resp );
+    servlet.doPost( req, resp );
 
     verify( resp, never() ).getWriter();
   }
@@ -213,7 +273,7 @@ public class PurgeLogStoreServletTest {
     when( resp.getWriter() ).thenReturn( new PrintWriter( out ) );
 
     try {
-      servlet.doGet( mockRequest( "Y", null, null ), resp );
+      servlet.doPost( mockRequest( "Y", null, null ), resp );
       verify( resp ).setStatus( HttpServletResponse.SC_INTERNAL_SERVER_ERROR );
       assertTrue( out.toString().contains( "<result>ERROR</result>" ) );
     } finally {

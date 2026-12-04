@@ -87,19 +87,7 @@ public class KettleLogStore {
       return thread;
     } );
 
-    Runnable cleanerTask = () -> {
-      try {
-        LoggingBuffer currentAppender = appender;
-        if ( maxLogTimeoutMinutes > 0 && currentAppender != null ) {
-          long minTimeBoundary = System.currentTimeMillis() - maxLogTimeoutMinutes * 60_000L;
-
-          // Remove all the old lines.
-          currentAppender.removeBufferLinesBefore( minTimeBoundary );
-        }
-      } catch ( Exception e ) {
-        logCleanerError( "Unexpected error during KettleLogStore cleanup cycle", e );
-      }
-    };
+    Runnable cleanerTask = () -> runCleanerCycle( maxLogTimeoutMinutes );
 
     // Clean out the rows periodically to get a nice steady purge operation...
     //
@@ -107,12 +95,28 @@ public class KettleLogStore {
     return logCleanerExecutor;
   }
 
+  @SuppressWarnings( "java:S1181" ) // ScheduledExecutorService suppresses future runs if any Throwable escapes
+  private void runCleanerCycle( final int maxLogTimeoutMinutes ) {
+    try {
+      LoggingBuffer currentAppender = appender;
+      if ( maxLogTimeoutMinutes > 0 && currentAppender != null ) {
+        long minTimeBoundary = System.currentTimeMillis() - maxLogTimeoutMinutes * 60_000L;
+
+        // Remove all the old lines.
+        currentAppender.removeBufferLinesBefore( minTimeBoundary );
+      }
+    } catch ( Throwable t ) {
+      logCleanerError( "Unexpected error during KettleLogStore cleanup cycle", t );
+    }
+  }
+
+  @SuppressWarnings( "java:S1181" ) // Logging listener failures must not terminate the scheduled cleaner task
   private static void logCleanerError( String message, Throwable t ) {
     try {
       if ( isInitialized() ) {
         LogChannel.GENERAL.logError( message, t );
       }
-    } catch ( RuntimeException ignored ) {
+    } catch ( Throwable ignored ) {
       // Avoid recursive logging failures terminating the cleaner task
     }
   }

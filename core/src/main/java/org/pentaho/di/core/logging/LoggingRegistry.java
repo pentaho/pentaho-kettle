@@ -581,6 +581,7 @@ public class LoggingRegistry {
     logError( msg, null );
   }
 
+  @SuppressWarnings( "java:S1181" ) // Logging listener failures must not terminate the scheduled purge task
   private void logError( String msg, Throwable t ) {
     try {
       if ( KettleLogStore.isInitialized() ) {
@@ -590,7 +591,7 @@ public class LoggingRegistry {
           LogChannel.GENERAL.logError( msg );
         }
       }
-    } catch ( RuntimeException ignored ) {
+    } catch ( Throwable ignored ) {
       // Ignore this can occur if LogStore is not ready.
     }
   }
@@ -626,15 +627,18 @@ public class LoggingRegistry {
       return thread;
     } );
 
-    Runnable purgeTask = () -> {
-      try {
-        purgeRegistry();
-        purgeTimerCount++;
-      } catch ( Exception e ) {
-        logError( "Unexpected error during LoggingRegistry purge cycle", e );
-      }
-    };
+    Runnable purgeTask = this::runPurgeCycle;
     purgeExecutor.scheduleWithFixedDelay( purgeTask, delayMs, delayMs, TimeUnit.MILLISECONDS );
+  }
+
+  @SuppressWarnings( "java:S1181" ) // ScheduledExecutorService suppresses future runs if any Throwable escapes
+  private void runPurgeCycle() {
+    try {
+      purgeRegistry();
+      purgeTimerCount++;
+    } catch ( Throwable t ) {
+      logError( "Unexpected error during LoggingRegistry purge cycle", t );
+    }
   }
 
 

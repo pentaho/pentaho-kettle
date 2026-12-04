@@ -19,10 +19,13 @@ import org.apache.commons.lang3.mutable.MutableInt;
 import org.pentaho.di.core.Const;
 import org.pentaho.di.core.util.Utils;
 
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -272,12 +275,25 @@ public class LoggingBuffer {
   public void removeChannelFromBuffer( String id ) {
     buffer.values().stream().filter( line -> id.equals( getLogChId( line ) ) ).forEach( line -> buffer.remove( line.getNr() ) );
     tailMap.remove( id );
+  }
 
-/*    for ( BufferLine line : buffer.values() ) {
-      if ( id.equals( getLogChId( line ) ) ) {
-        buffer.remove( line.getNr() );
-      }
-    }*/
+  /**
+   * Removes all rows for all channels in the specified collection in a single scan of the buffer
+   * and clears their tail-cache entries without unregistering them from {@link LoggingRegistry}.
+   *
+   * @param ids the logging channel ids whose buffered lines should be removed
+   */
+  public void removeChannelsFromBuffer( Collection<String> ids ) {
+    if ( ids == null || ids.isEmpty() ) {
+      return;
+    }
+    Set<String> idSet = ids instanceof Set ? (Set<String>) ids : new HashSet<>( ids );
+    buffer.values().stream()
+      .filter( line -> idSet.contains( getLogChId( line ) ) )
+      .forEach( line -> buffer.remove( line.getNr() ) );
+    for ( String id : idSet ) {
+      tailMap.remove( id );
+    }
   }
 
   public int size() {

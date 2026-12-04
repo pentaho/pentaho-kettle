@@ -14,6 +14,7 @@ package org.pentaho.di.www;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.net.URI;
 import java.util.List;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -46,6 +47,36 @@ public class PurgeLogStoreServlet extends BaseHttpServlet implements CartePlugin
 
   @Override
   public void doGet( HttpServletRequest request, HttpServletResponse response ) {
+    rejectMethodNotAllowed( request, response );
+  }
+
+  @Override
+  protected void doHead( HttpServletRequest request, HttpServletResponse response ) {
+    rejectMethodNotAllowed( request, response );
+  }
+
+  @Override
+  protected void doPut( HttpServletRequest request, HttpServletResponse response ) {
+    rejectMethodNotAllowed( request, response );
+  }
+
+  @Override
+  protected void doDelete( HttpServletRequest request, HttpServletResponse response ) {
+    rejectMethodNotAllowed( request, response );
+  }
+
+  private void rejectMethodNotAllowed( HttpServletRequest request, HttpServletResponse response ) {
+    if ( isJettyMode() && !request.getContextPath().startsWith( CONTEXT_PATH ) ) {
+      return;
+    }
+    response.setHeader( "Allow", "POST" );
+    boolean useXML = "Y".equalsIgnoreCase( request.getParameter( "xml" ) );
+    writeResponse( response, HttpServletResponse.SC_METHOD_NOT_ALLOWED, WebResult.STRING_ERROR, useXML,
+      BaseMessages.getString( PKG, "PurgeLogStoreServlet.Error.MethodNotAllowed" ) );
+  }
+
+  @Override
+  protected void doPost( HttpServletRequest request, HttpServletResponse response ) {
     if ( isJettyMode() && !request.getContextPath().startsWith( CONTEXT_PATH ) ) {
       return;
     }
@@ -55,6 +86,12 @@ public class PurgeLogStoreServlet extends BaseHttpServlet implements CartePlugin
     }
 
     boolean useXML = "Y".equalsIgnoreCase( request.getParameter( "xml" ) );
+    if ( !isSameOriginIfPresent( request ) ) {
+      writeResponse( response, HttpServletResponse.SC_FORBIDDEN, WebResult.STRING_ERROR, useXML,
+        BaseMessages.getString( PKG, "PurgeLogStoreServlet.Error.CrossOriginForbidden" ) );
+      return;
+    }
+
     String id = request.getParameter( "id" );
     String olderThanParam = request.getParameter( "olderThanMinutes" );
 
@@ -82,6 +119,35 @@ public class PurgeLogStoreServlet extends BaseHttpServlet implements CartePlugin
     }
   }
 
+  private static boolean isSameOriginIfPresent( HttpServletRequest request ) {
+    String origin = request.getHeader( "Origin" );
+    if ( Utils.isEmpty( origin ) ) {
+      return true;
+    }
+    try {
+      URI originUri = URI.create( origin );
+      String originScheme = originUri.getScheme();
+      String originHost = originUri.getHost();
+      if ( originScheme == null || originHost == null ) {
+        return false;
+      }
+      int originPort = effectivePort( originScheme, originUri.getPort() );
+      int requestPort = effectivePort( request.getScheme(), request.getServerPort() );
+      return originScheme.equalsIgnoreCase( request.getScheme() )
+        && originHost.equalsIgnoreCase( request.getServerName() )
+        && originPort == requestPort;
+    } catch ( IllegalArgumentException e ) {
+      return false;
+    }
+  }
+
+  private static int effectivePort( String scheme, int port ) {
+    if ( port > 0 ) {
+      return port;
+    }
+    return "https".equalsIgnoreCase( scheme ) ? 443 : 80;
+  }
+
   private Integer parseOlderThanMinutes( String olderThanParam ) {
     if ( Utils.isEmpty( olderThanParam ) ) {
       return null;
@@ -99,12 +165,10 @@ public class PurgeLogStoreServlet extends BaseHttpServlet implements CartePlugin
     int beforeSize = appender.size();
 
     if ( !Utils.isEmpty( id ) ) {
-      // Purge buffered lines for the channel and its descendants without unregistering them
-      // from LoggingRegistry so active executions can still log and be queried by parent channel.
+      // Single-pass bulk purge of buffered lines for the channel and its descendants without
+      // unregistering them from LoggingRegistry so active executions can still log and be queried.
       List<String> channelIds = LoggingRegistry.getInstance().getLogChannelChildren( id );
-      for ( String channelId : channelIds ) {
-        appender.removeChannelFromBuffer( channelId );
-      }
+      appender.removeChannelsFromBuffer( channelIds );
       int removed = Math.max( 0, beforeSize - appender.size() );
       return BaseMessages.getString( PKG, "PurgeLogStoreServlet.Success.ChannelPurged", removed );
     }
