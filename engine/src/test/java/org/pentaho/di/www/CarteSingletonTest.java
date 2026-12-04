@@ -348,7 +348,6 @@ public class CarteSingletonTest {
     TransformationMap transMap = new TransformationMap();
     Trans throwingTrans = mock( Trans.class );
     when( throwingTrans.isFinished() ).thenThrow( new RuntimeException( "Simulated concurrent state failure" ) );
-    when( throwingTrans.getLogDate() ).thenReturn( expiredDate() );
     transMap.addTransformation( "bad-trans", "trans-1", throwingTrans, mock( TransConfiguration.class ) );
 
     JobMap jobMap = new JobMap();
@@ -373,7 +372,57 @@ public class CarteSingletonTest {
   }
 
   @Test
-  public void testPurgeTimerSurvivesFatalThrowableAndContinuesFutureCycles() throws Exception {
+  public void testPurgeTimerPurgesExpiredTransformationAndJobWithRepositoryCleanup() throws Exception {
+    SlaveServerConfig config = new SlaveServerConfig();
+    config.setObjectTimeoutMinutes( 1 );
+    LogChannelInterface log = mock( LogChannelInterface.class );
+
+    Trans expiredTrans = mock( Trans.class );
+    TransMeta expiredTransMeta = mock( TransMeta.class );
+    Repository transRepo = mock( Repository.class );
+    when( expiredTrans.isFinished() ).thenReturn( true );
+    when( expiredTrans.getLogDate() ).thenReturn( expiredDate() );
+    when( expiredTrans.getRepository() ).thenReturn( transRepo );
+    when( expiredTrans.getTransMeta() ).thenReturn( expiredTransMeta );
+    when( expiredTrans.getLogChannelId() ).thenReturn( "trans-ch-1" );
+
+    Trans runningTrans = mock( Trans.class );
+    when( runningTrans.isFinished() ).thenReturn( false );
+    when( runningTrans.isStopped() ).thenReturn( false );
+
+    TransformationMap transMap = new TransformationMap();
+    transMap.addTransformation( "expired-trans", "t-1", expiredTrans, mock( TransConfiguration.class ) );
+    transMap.addTransformation( "running-trans", "t-2", runningTrans, mock( TransConfiguration.class ) );
+
+    Job expiredJob = mockExpiredJob( "job-ch-1" );
+    JobMeta expiredJobMeta = mock( JobMeta.class );
+    Repository jobRepo = mock( Repository.class );
+    when( expiredJob.getRep() ).thenReturn( jobRepo );
+    when( expiredJob.getJobMeta() ).thenReturn( expiredJobMeta );
+
+    JobMap jobMap = new JobMap();
+    jobMap.addJob( "expired-job", "j-1", expiredJob, mock( JobConfiguration.class ) );
+
+    ScheduledExecutorService scheduler =
+      CarteSingleton.installPurgeTimer( config, log, transMap, jobMap, 10L, 40L );
+    assertNotNull( scheduler );
+    try {
+      assertTrue( "expired-trans should be purged",
+        waitUntil( () -> transMap.getTransformation( "expired-trans" ) == null, 2000L ) );
+      assertTrue( "expired-job should be purged",
+        waitUntil( () -> jobMap.getJob( "expired-job" ) == null, 2000L ) );
+      assertNotNull( "running-trans should not be purged", transMap.getTransformation( "running-trans" ) );
+      verify( expiredTransMeta ).setRepository( null );
+      verify( expiredTrans ).setRepository( null );
+      verify( expiredJobMeta ).setRepository( null );
+      verify( expiredJob ).setRepository( null );
+    } finally {
+      scheduler.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testPurgeTimerSurvivesOuterCycleExceptionAndContinuesFutureCycles() throws Exception {
     SlaveServerConfig config = new SlaveServerConfig();
     config.setObjectTimeoutMinutes( 1 );
     LogChannelInterface log = mock( LogChannelInterface.class );
@@ -383,7 +432,7 @@ public class CarteSingletonTest {
       @Override
       public List<CarteObjectEntry> getTransformationObjects() {
         if ( failFirstCycle.compareAndSet( true, false ) ) {
-          throw new Error( "Simulated transient JVM error during purge" );
+          throw new RuntimeException( "Simulated transient failure during purge" );
         }
         return super.getTransformationObjects();
       }
@@ -396,10 +445,10 @@ public class CarteSingletonTest {
       CarteSingleton.installPurgeTimer( config, log, transMap, jobMap, 10L, 40L );
     assertNotNull( "Purge scheduler should be created", scheduler );
     try {
-      assertTrue( "after-error-job should be purged on the cycle after a Throwable",
+      assertTrue( "after-error-job should be purged on the cycle after an outer exception",
         waitUntil( () -> jobMap.getJob( "after-error-job" ) == null, 2000L ) );
       verify( log, atLeastOnce() ).logError( contains( "Unexpected error during Carte purge cycle" ),
-        any( Throwable.class ) );
+        any( Exception.class ) );
     } finally {
       scheduler.shutdownNow();
     }

@@ -151,13 +151,9 @@ public class CarteSingleton {
       Runnable purgeTask = () -> {
         try {
           purgeStaleObjects( objectTimeout, log, transformationMap, jobMap );
-        } catch ( Throwable t ) {
-          // Catch Throwable so ScheduledExecutorService never suppresses future purge cycles
-          try {
-            log.logError( "Unexpected error during Carte purge cycle", t );
-          } catch ( Throwable ignored ) {
-            // Avoid letting logging errors terminate the scheduled task
-          }
+        } catch ( Exception e ) {
+          // Catch Exception so ScheduledExecutorService never suppresses future purge cycles
+          logPurgeError( log, "Unexpected error during Carte purge cycle", e );
         }
       };
 
@@ -169,105 +165,116 @@ public class CarteSingleton {
     return null;
   }
 
+  private static void logPurgeError( LogChannelInterface log, String message, Exception e ) {
+    try {
+      log.logError( message, e );
+    } catch ( Exception ignored ) {
+      // Avoid letting logging errors terminate the scheduled task
+    }
+  }
+
   private static void purgeStaleObjects( final int objectTimeout, final LogChannelInterface log,
                                          final TransformationMap transformationMap, final JobMap jobMap ) {
-    // Check all transformations...
-    //
     for ( CarteObjectEntry entry : transformationMap.getTransformationObjects() ) {
-      try {
-        Trans trans = transformationMap.getTransformation( entry );
-
-        // See if the transformation is finished or stopped.
-        //
-        Date logDate = trans != null ? trans.getLogDate() : null;
-        if ( trans != null && ( trans.isFinished() || trans.isStopped() ) && logDate != null ) {
-          // check the last log time
-          //
-          int diffInMinutes = ( int ) Math.floor( ( System.currentTimeMillis() - logDate.getTime() ) / 60000 );
-          if ( diffInMinutes >= objectTimeout ) {
-
-            // Clean up repository resources to prevent memory leaks
-            // This is critical for releasing JackRabbit CachingHierarchyManager instances
-            try {
-              if ( trans.getRepository() != null && trans.getTransMeta() != null ) {
-                // Clear any cached repository metadata
-                trans.getTransMeta().setRepository( null );
-                log.logMinimal( "Cleaned any cached repository metadata" );
-              }
-              // Explicitly clear the repository reference to allow garbage collection
-              trans.setRepository( null );
-            } catch ( Exception e ) {
-              log.logError( "Error cleaning up repository resources for transformation " + entry.getName(), e );
-            }
-
-            // Let's remove this from the transformation map...
-            transformationMap.removeTransformation( entry );
-
-            // Remove the logging information from the log registry & central log store
-            String logChannelId = trans.getLogChannelId();
-            if ( logChannelId != null ) {
-              KettleLogStore.discardLines( logChannelId, false );
-            }
-
-            log.logMinimal( "Cleaned up transformation "
-              + entry.getName() + " with id " + entry.getId() + " from " + logDate
-              + ", diff=" + diffInMinutes );
-          }
-        }
-      } catch ( Exception e ) {
-        log.logError( "Error purging transformation " + entry.getName() + " with id " + entry.getId(), e );
-      }
+      purgeStaleTransformation( entry, objectTimeout, log, transformationMap );
     }
 
-    // And the jobs...
-    //
     for ( CarteObjectEntry entry : jobMap.getJobObjects() ) {
-      try {
-        Job job = jobMap.getJob( entry );
+      purgeStaleJob( entry, objectTimeout, log, jobMap );
+    }
+  }
 
-        // See if the job is finished or stopped.
-        //
-        Date logDate = job != null ? job.getLogDate() : null;
-        if ( job != null && ( job.isFinished() || job.isStopped() ) && logDate != null ) {
-          // check the last log time
-          //
-          int diffInMinutes = ( int ) Math.floor( ( System.currentTimeMillis() - logDate.getTime() ) / 60000 );
-          if ( diffInMinutes >= objectTimeout ) {
-            // Let's remove this from the job map...
-            //
-            String id = job.getLogChannelId();
-            if ( id != null ) {
-              LoggingRegistry.getInstance().removeLogChannelFileWriterBuffer( id );
-            }
-
-            // Clean up repository resources to prevent memory leaks
-            // This is critical for releasing JackRabbit CachingHierarchyManager instances
-            try {
-              if ( job.getRep() != null && job.getJobMeta() != null ) {
-                // Clear any cached repository metadata
-                job.getJobMeta().setRepository( null );
-                log.logMinimal( "Cleaned any cached repository metadata" );
-              }
-              // Explicitly clear the repository reference to allow garbage collection
-              job.setRepository( null );
-            } catch ( Exception e ) {
-              log.logError( "Error cleaning up repository resources for job " + entry.getName(), e );
-            }
-
-            jobMap.removeJob( entry );
-
-            // Remove the logging information from the log registry & central log store
-            if ( id != null ) {
-              KettleLogStore.discardLines( id, false );
-            }
-
-            log.logMinimal( "Cleaned up job "
-              + entry.getName() + " with id " + entry.getId() + " from " + logDate );
-          }
-        }
-      } catch ( Exception e ) {
-        log.logError( "Error purging job " + entry.getName() + " with id " + entry.getId(), e );
+  private static void purgeStaleTransformation( final CarteObjectEntry entry, final int objectTimeout,
+                                                final LogChannelInterface log,
+                                                final TransformationMap transformationMap ) {
+    try {
+      Trans trans = transformationMap.getTransformation( entry );
+      if ( trans == null || !( trans.isFinished() || trans.isStopped() ) ) {
+        return;
       }
+
+      Date logDate = trans.getLogDate();
+      if ( logDate == null ) {
+        return;
+      }
+
+      long diffInMinutes = ( System.currentTimeMillis() - logDate.getTime() ) / 60_000L;
+      if ( diffInMinutes < objectTimeout ) {
+        return;
+      }
+
+      // Clean up repository resources to prevent memory leaks
+      // This is critical for releasing JackRabbit CachingHierarchyManager instances
+      try {
+        if ( trans.getRepository() != null && trans.getTransMeta() != null ) {
+          trans.getTransMeta().setRepository( null );
+          log.logMinimal( "Cleaned any cached repository metadata" );
+        }
+        trans.setRepository( null );
+      } catch ( Exception e ) {
+        log.logError( "Error cleaning up repository resources for transformation " + entry.getName(), e );
+      }
+
+      transformationMap.removeTransformation( entry );
+
+      String logChannelId = trans.getLogChannelId();
+      if ( logChannelId != null ) {
+        KettleLogStore.discardLines( logChannelId, false );
+      }
+
+      log.logMinimal( "Cleaned up transformation "
+        + entry.getName() + " with id " + entry.getId() + " from " + logDate
+        + ", diff=" + diffInMinutes );
+    } catch ( Exception e ) {
+      logPurgeError( log, "Error purging transformation " + entry.getName() + " with id " + entry.getId(), e );
+    }
+  }
+
+  private static void purgeStaleJob( final CarteObjectEntry entry, final int objectTimeout,
+                                     final LogChannelInterface log, final JobMap jobMap ) {
+    try {
+      Job job = jobMap.getJob( entry );
+      if ( job == null || !( job.isFinished() || job.isStopped() ) ) {
+        return;
+      }
+
+      Date logDate = job.getLogDate();
+      if ( logDate == null ) {
+        return;
+      }
+
+      long diffInMinutes = ( System.currentTimeMillis() - logDate.getTime() ) / 60_000L;
+      if ( diffInMinutes < objectTimeout ) {
+        return;
+      }
+
+      String id = job.getLogChannelId();
+      if ( id != null ) {
+        LoggingRegistry.getInstance().removeLogChannelFileWriterBuffer( id );
+      }
+
+      // Clean up repository resources to prevent memory leaks
+      // This is critical for releasing JackRabbit CachingHierarchyManager instances
+      try {
+        if ( job.getRep() != null && job.getJobMeta() != null ) {
+          job.getJobMeta().setRepository( null );
+          log.logMinimal( "Cleaned any cached repository metadata" );
+        }
+        job.setRepository( null );
+      } catch ( Exception e ) {
+        log.logError( "Error cleaning up repository resources for job " + entry.getName(), e );
+      }
+
+      jobMap.removeJob( entry );
+
+      if ( id != null ) {
+        KettleLogStore.discardLines( id, false );
+      }
+
+      log.logMinimal( "Cleaned up job "
+        + entry.getName() + " with id " + entry.getId() + " from " + logDate );
+    } catch ( Exception e ) {
+      logPurgeError( log, "Error purging job " + entry.getName() + " with id " + entry.getId(), e );
     }
   }
 

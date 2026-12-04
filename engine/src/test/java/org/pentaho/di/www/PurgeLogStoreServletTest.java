@@ -17,19 +17,28 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.InOrder;
+import org.pentaho.di.core.Const;
 import org.pentaho.di.core.logging.KettleLogStore;
 import org.pentaho.di.core.logging.KettleLoggingEvent;
 import org.pentaho.di.core.logging.LogLevel;
 import org.pentaho.di.core.logging.LogMessage;
 import org.pentaho.di.core.logging.LoggingBuffer;
+import org.pentaho.di.core.logging.LoggingObjectType;
+import org.pentaho.di.core.logging.LoggingRegistry;
+import org.pentaho.di.core.logging.SimpleLoggingObject;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -79,11 +88,34 @@ public class PurgeLogStoreServletTest {
 
     servlet.doGet( mockRequest( "Y", null, null ), resp );
 
-    verify( resp ).setStatus( HttpServletResponse.SC_OK );
+    InOrder order = inOrder( resp );
+    order.verify( resp ).setStatus( HttpServletResponse.SC_OK );
+    order.verify( resp ).setContentType( "text/xml" );
+    order.verify( resp ).setCharacterEncoding( Const.XML_ENCODING );
+    order.verify( resp ).getWriter();
     assertTrue( out.toString().contains( "<result>OK</result>" ) );
     assertTrue( out.toString().contains( "2" ) );
     assertTrue( KettleLogStore.getAppender().getBuffer( "ch-1", false ).toString().isEmpty() );
     assertTrue( KettleLogStore.getAppender().getBuffer( "ch-2", false ).toString().isEmpty() );
+  }
+
+  @Test
+  public void testPurgeAllHtml() throws Exception {
+    appendLine( "ch-html", "line html", System.currentTimeMillis() );
+
+    StringWriter out = new StringWriter();
+    HttpServletResponse resp = mock( HttpServletResponse.class );
+    when( resp.getWriter() ).thenReturn( new PrintWriter( out ) );
+
+    servlet.doGet( mockRequest( null, null, null ), resp );
+
+    InOrder order = inOrder( resp );
+    order.verify( resp ).setStatus( HttpServletResponse.SC_OK );
+    order.verify( resp ).setContentType( "text/html" );
+    order.verify( resp ).setCharacterEncoding( Const.XML_ENCODING );
+    order.verify( resp ).getWriter();
+    assertTrue( out.toString().contains( "<HTML>" ) );
+    assertTrue( KettleLogStore.getAppender().getBuffer( "ch-html", false ).toString().isEmpty() );
   }
 
   @Test
@@ -108,21 +140,33 @@ public class PurgeLogStoreServletTest {
   }
 
   @Test
-  public void testPurgeByChannelId() throws Exception {
+  public void testPurgeByChannelIdPreservesRegistryHierarchy() throws Exception {
+    LoggingRegistry registry = LoggingRegistry.getInstance();
+    SimpleLoggingObject parent = new SimpleLoggingObject( "parent-job", LoggingObjectType.JOB, null );
+    String parentId = registry.registerLoggingSource( parent );
+    parent.setLogChannelId( parentId );
+    SimpleLoggingObject child = new SimpleLoggingObject( "child-step", LoggingObjectType.STEP, parent );
+    String childId = registry.registerLoggingSource( child );
+
     long now = System.currentTimeMillis();
-    appendLine( "ch-target", "target line", now );
+    appendLine( parentId, "parent line", now );
+    appendLine( childId, "child line", now );
     appendLine( "ch-keep", "keep line", now );
 
     StringWriter out = new StringWriter();
     HttpServletResponse resp = mock( HttpServletResponse.class );
     when( resp.getWriter() ).thenReturn( new PrintWriter( out ) );
 
-    servlet.doGet( mockRequest( "Y", "ch-target", null ), resp );
+    servlet.doGet( mockRequest( "Y", parentId, null ), resp );
 
     verify( resp ).setStatus( HttpServletResponse.SC_OK );
     assertTrue( out.toString().contains( "<result>OK</result>" ) );
-    assertTrue( KettleLogStore.getAppender().getBuffer( "ch-target", false ).toString().isEmpty() );
+    assertTrue( KettleLogStore.getAppender().getBuffer( parentId, false ).toString().isEmpty() );
+    assertTrue( KettleLogStore.getAppender().getBuffer( childId, false ).toString().isEmpty() );
     assertTrue( KettleLogStore.getAppender().getBuffer( "ch-keep", false ).toString().contains( "keep line" ) );
+    // Active channel hierarchy must remain registered so subsequent logging still resolves under parentId
+    assertNotNull( registry.getLoggingObject( parentId ) );
+    assertNotNull( registry.getLoggingObject( childId ) );
   }
 
   @Test
@@ -138,7 +182,7 @@ public class PurgeLogStoreServletTest {
   }
 
   @Test
-  public void testHtmlOutputEscapesInvalidParameter() throws Exception {
+  public void testHtmlErrorDoesNotReflectRawInput() throws Exception {
     StringWriter out = new StringWriter();
     HttpServletResponse resp = mock( HttpServletResponse.class );
     when( resp.getWriter() ).thenReturn( new PrintWriter( out ) );
@@ -146,6 +190,42 @@ public class PurgeLogStoreServletTest {
     servlet.doGet( mockRequest( null, null, "<script>alert(1)</script>" ), resp );
 
     verify( resp ).setStatus( HttpServletResponse.SC_BAD_REQUEST );
-    assertTrue( out.toString().contains( "&lt;script&gt;" ) );
+    assertFalse( out.toString().contains( "<script>" ) );
+    assertTrue( out.toString().contains( "Invalid olderThanMinutes" ) );
+  }
+
+  @Test
+  public void testJettyModeNonMatchingContextPathReturnsEarly() throws Exception {
+    HttpServletRequest req = mock( HttpServletRequest.class );
+    when( req.getContextPath() ).thenReturn( "/other/path" );
+    HttpServletResponse resp = mock( HttpServletResponse.class );
+
+    servlet.doGet( req, resp );
+
+    verify( resp, never() ).getWriter();
+  }
+
+  @Test
+  public void testUninitializedLogStoreReturnsServerError() throws Exception {
+    KettleLogStore.getInstance().reset();
+    StringWriter out = new StringWriter();
+    HttpServletResponse resp = mock( HttpServletResponse.class );
+    when( resp.getWriter() ).thenReturn( new PrintWriter( out ) );
+
+    try {
+      servlet.doGet( mockRequest( "Y", null, null ), resp );
+      verify( resp ).setStatus( HttpServletResponse.SC_INTERNAL_SERVER_ERROR );
+      assertTrue( out.toString().contains( "<result>ERROR</result>" ) );
+    } finally {
+      KettleLogStore.init( 1000, 60 );
+    }
+  }
+
+  @Test
+  public void testMetadataMethods() {
+    PurgeLogStoreServlet defaultServlet = new PurgeLogStoreServlet();
+    assertEquals( PurgeLogStoreServlet.CONTEXT_PATH, defaultServlet.getContextPath() );
+    assertTrue( defaultServlet.getService().startsWith( PurgeLogStoreServlet.CONTEXT_PATH ) );
+    assertFalse( defaultServlet.toString().isEmpty() );
   }
 }

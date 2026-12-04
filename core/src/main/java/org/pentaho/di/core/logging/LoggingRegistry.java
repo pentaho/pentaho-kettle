@@ -590,7 +590,7 @@ public class LoggingRegistry {
           LogChannel.GENERAL.logError( msg );
         }
       }
-    } catch ( Throwable ignored ) {
+    } catch ( RuntimeException ignored ) {
       // Ignore this can occur if LogStore is not ready.
     }
   }
@@ -630,8 +630,8 @@ public class LoggingRegistry {
       try {
         purgeRegistry();
         purgeTimerCount++;
-      } catch ( Throwable t ) {
-        logError( "Unexpected error during LoggingRegistry purge cycle", t );
+      } catch ( Exception e ) {
+        logError( "Unexpected error during LoggingRegistry purge cycle", e );
       }
     };
     purgeExecutor.scheduleWithFixedDelay( purgeTask, delayMs, delayMs, TimeUnit.MILLISECONDS );

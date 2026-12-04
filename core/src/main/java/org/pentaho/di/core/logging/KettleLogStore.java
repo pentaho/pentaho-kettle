@@ -96,8 +96,8 @@ public class KettleLogStore {
           // Remove all the old lines.
           currentAppender.removeBufferLinesBefore( minTimeBoundary );
         }
-      } catch ( Throwable t ) {
-        logCleanerError( "Unexpected error during KettleLogStore cleanup cycle", t );
+      } catch ( Exception e ) {
+        logCleanerError( "Unexpected error during KettleLogStore cleanup cycle", e );
       }
     };
 
@@ -112,7 +112,7 @@ public class KettleLogStore {
       if ( isInitialized() ) {
         LogChannel.GENERAL.logError( message, t );
       }
-    } catch ( Throwable ignored ) {
+    } catch ( RuntimeException ignored ) {
       // Avoid recursive logging failures terminating the cleaner task
     }
   }
