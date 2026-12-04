@@ -27,6 +27,8 @@ import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.Matchers.lessThan;
 import static org.junit.Assert.assertEquals;
@@ -397,6 +399,7 @@ public class LoggingRegistryTest {
 
     try {
       // Inject a hostile LoggingObjectInterface that throws on getLogChannelId() during the first purge cycle
+      CountDownLatch secondCycleCompleted = new CountDownLatch( 1 );
       LoggingObjectInterface throwingObj = mock( LoggingObjectInterface.class );
       when( throwingObj.getLogChannelId() )
         .thenThrow( new RuntimeException( "Simulated registry purge failure" ) )
@@ -404,11 +407,18 @@ public class LoggingRegistryTest {
       loggingRegistry.enqueueForPurge( throwingObj );
       populateLoggingRegistry( 15, loggingRegistry, true, false );
 
-      // Wait for at least two scheduled purge cycles so the second cycle succeeds after the first throws
-      long deadline = System.currentTimeMillis() + 3000L;
-      while ( System.currentTimeMillis() < deadline && loggingRegistry.getRegistryMapSize() >= 10 ) {
-        Thread.sleep( 25L );
-      }
+      // Trailing sentinel in the queue: reached during removeIf only after throwingObj succeeds on cycle 2
+      LoggingObjectInterface sentinelObj = mock( LoggingObjectInterface.class );
+      when( sentinelObj.getLogChannelId() ).thenAnswer( inv -> {
+        secondCycleCompleted.countDown();
+        return null;
+      } );
+      loggingRegistry.enqueueForPurge( sentinelObj );
+
+      assertTrue( "Second purge cycle should run after first cycle exception",
+        secondCycleCompleted.await( 3, TimeUnit.SECONDS ) );
+      // Wait for synchronized purgeRegistry() on cycle 2 to complete by acquiring via invokePurge()
+      loggingRegistry.invokePurge();
 
       assertThat( "ScheduledExecutorService should survive an exception and purge on subsequent cycle",
         loggingRegistry.getRegistryMapSize(), lessThan( 10 ) );

@@ -16,6 +16,7 @@ import org.junit.After;
 import org.junit.Test;
 
 import java.lang.reflect.Field;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -39,6 +40,7 @@ public class KettleLogStoreTest {
     KettleLogStore store = KettleLogStore.getInstance();
 
     AtomicInteger invocations = new AtomicInteger( 0 );
+    CountDownLatch purgedLatch = new CountDownLatch( 1 );
     LoggingBuffer flakyBuffer = new LoggingBuffer( 100 ) {
       @Override
       public void removeBufferLinesBefore( long minTimeBoundary ) {
@@ -46,6 +48,7 @@ public class KettleLogStoreTest {
           throw new RuntimeException( "Simulated cleaner failure" );
         }
         super.removeBufferLinesBefore( minTimeBoundary );
+        purgedLatch.countDown();
       }
     };
 
@@ -62,11 +65,8 @@ public class KettleLogStoreTest {
     ScheduledExecutorService executor = store.replaceLogCleaner( 1, 10L, 30L );
     assertNotNull( executor );
 
-    long deadline = System.currentTimeMillis() + 3000L;
-    while ( System.currentTimeMillis() < deadline && !flakyBuffer.getBuffer( "ch-1", false ).isEmpty() ) {
-      Thread.sleep( 20L );
-    }
-
+    assertTrue( "Cleaner should recover and run subsequent cycle within timeout",
+      purgedLatch.await( 3, TimeUnit.SECONDS ) );
     assertTrue( "Cleaner should have run at least twice (recovering after first exception)",
       invocations.get() >= 2 );
     assertTrue( "Expired log line for ch-1 should be purged on subsequent cycle after failure",

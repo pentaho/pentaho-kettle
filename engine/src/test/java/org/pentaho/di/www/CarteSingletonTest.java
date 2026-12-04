@@ -29,6 +29,7 @@ import org.pentaho.di.trans.TransMeta;
 
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -290,18 +291,6 @@ public class CarteSingletonTest {
     return expiredJob;
   }
 
-  private static boolean waitUntil( java.util.function.BooleanSupplier condition, long timeoutMs )
-    throws InterruptedException {
-    long deadline = System.currentTimeMillis() + timeoutMs;
-    while ( System.currentTimeMillis() < deadline ) {
-      if ( condition.getAsBoolean() ) {
-        return true;
-      }
-      Thread.sleep( 15L );
-    }
-    return condition.getAsBoolean();
-  }
-
   @Test
   public void testPurgeTimerSurvivesJobMapConcurrentRemoval() throws Exception {
     SlaveServerConfig config = new SlaveServerConfig();
@@ -310,6 +299,8 @@ public class CarteSingletonTest {
     TransformationMap transMap = new TransformationMap();
 
     AtomicInteger lookupCount = new AtomicInteger( 0 );
+    CountDownLatch victimPurged = new CountDownLatch( 1 );
+    CountDownLatch laterPurged = new CountDownLatch( 1 );
     CarteObjectEntry doomedEntry = new CarteObjectEntry( "doomed-job", "job-1" );
     JobMap jobMap = new JobMap() {
       @Override
@@ -318,6 +309,16 @@ public class CarteSingletonTest {
           super.removeJob( entry );
         }
         return super.getJob( entry );
+      }
+
+      @Override
+      public synchronized void removeJob( CarteObjectEntry entry ) {
+        super.removeJob( entry );
+        if ( "victim-job".equals( entry.getName() ) ) {
+          victimPurged.countDown();
+        } else if ( "later-job".equals( entry.getName() ) ) {
+          laterPurged.countDown();
+        }
       }
     };
     jobMap.addJob( "doomed-job", "job-1", mockExpiredJob( "log-1" ), mock( JobConfiguration.class ) );
@@ -328,12 +329,14 @@ public class CarteSingletonTest {
     assertNotNull( "Purge scheduler should be created", scheduler );
     try {
       assertTrue( "victim-job should be purged despite concurrent removal",
-        waitUntil( () -> jobMap.getJob( "victim-job" ) == null, 2000L ) );
+        victimPurged.await( 2, TimeUnit.SECONDS ) );
+      assertNull( jobMap.getJob( "victim-job" ) );
 
       // Verify scheduler continues purging on subsequent cycles
       jobMap.addJob( "later-job", "job-3", mockExpiredJob( "log-3" ), mock( JobConfiguration.class ) );
       assertTrue( "later-job should be purged on a subsequent cycle",
-        waitUntil( () -> jobMap.getJob( "later-job" ) == null, 2000L ) );
+        laterPurged.await( 2, TimeUnit.SECONDS ) );
+      assertNull( jobMap.getJob( "later-job" ) );
     } finally {
       scheduler.shutdownNow();
     }
@@ -350,7 +353,19 @@ public class CarteSingletonTest {
     when( throwingTrans.isFinished() ).thenThrow( new RuntimeException( "Simulated concurrent state failure" ) );
     transMap.addTransformation( "bad-trans", "trans-1", throwingTrans, mock( TransConfiguration.class ) );
 
-    JobMap jobMap = new JobMap();
+    CountDownLatch survivorPurged = new CountDownLatch( 1 );
+    CountDownLatch nextCyclePurged = new CountDownLatch( 1 );
+    JobMap jobMap = new JobMap() {
+      @Override
+      public synchronized void removeJob( CarteObjectEntry entry ) {
+        super.removeJob( entry );
+        if ( "survivor-job".equals( entry.getName() ) ) {
+          survivorPurged.countDown();
+        } else if ( "next-cycle-job".equals( entry.getName() ) ) {
+          nextCyclePurged.countDown();
+        }
+      }
+    };
     jobMap.addJob( "survivor-job", "job-1", mockExpiredJob( "log-1" ), mock( JobConfiguration.class ) );
 
     ScheduledExecutorService scheduler =
@@ -358,14 +373,16 @@ public class CarteSingletonTest {
     assertNotNull( "Purge scheduler should be created", scheduler );
     try {
       assertTrue( "survivor-job should be purged despite exception on transformation entry",
-        waitUntil( () -> jobMap.getJob( "survivor-job" ) == null, 2000L ) );
+        survivorPurged.await( 2, TimeUnit.SECONDS ) );
+      assertNull( jobMap.getJob( "survivor-job" ) );
       verify( log, atLeastOnce() ).logError( contains( "Error purging transformation bad-trans" ),
         any( Exception.class ) );
 
       // Verify subsequent cycle still runs
       jobMap.addJob( "next-cycle-job", "job-2", mockExpiredJob( "log-2" ), mock( JobConfiguration.class ) );
       assertTrue( "next-cycle-job should be purged on next cycle",
-        waitUntil( () -> jobMap.getJob( "next-cycle-job" ) == null, 2000L ) );
+        nextCyclePurged.await( 2, TimeUnit.SECONDS ) );
+      assertNull( jobMap.getJob( "next-cycle-job" ) );
     } finally {
       scheduler.shutdownNow();
     }
@@ -390,7 +407,16 @@ public class CarteSingletonTest {
     when( runningTrans.isFinished() ).thenReturn( false );
     when( runningTrans.isStopped() ).thenReturn( false );
 
-    TransformationMap transMap = new TransformationMap();
+    CountDownLatch transPurged = new CountDownLatch( 1 );
+    TransformationMap transMap = new TransformationMap() {
+      @Override
+      public void removeTransformation( CarteObjectEntry entry ) {
+        super.removeTransformation( entry );
+        if ( "expired-trans".equals( entry.getName() ) ) {
+          transPurged.countDown();
+        }
+      }
+    };
     transMap.addTransformation( "expired-trans", "t-1", expiredTrans, mock( TransConfiguration.class ) );
     transMap.addTransformation( "running-trans", "t-2", runningTrans, mock( TransConfiguration.class ) );
 
@@ -400,17 +426,26 @@ public class CarteSingletonTest {
     when( expiredJob.getRep() ).thenReturn( jobRepo );
     when( expiredJob.getJobMeta() ).thenReturn( expiredJobMeta );
 
-    JobMap jobMap = new JobMap();
+    CountDownLatch jobPurged = new CountDownLatch( 1 );
+    JobMap jobMap = new JobMap() {
+      @Override
+      public synchronized void removeJob( CarteObjectEntry entry ) {
+        super.removeJob( entry );
+        if ( "expired-job".equals( entry.getName() ) ) {
+          jobPurged.countDown();
+        }
+      }
+    };
     jobMap.addJob( "expired-job", "j-1", expiredJob, mock( JobConfiguration.class ) );
 
     ScheduledExecutorService scheduler =
       CarteSingleton.installPurgeTimer( config, log, transMap, jobMap, 10L, 40L );
     assertNotNull( scheduler );
     try {
-      assertTrue( "expired-trans should be purged",
-        waitUntil( () -> transMap.getTransformation( "expired-trans" ) == null, 2000L ) );
-      assertTrue( "expired-job should be purged",
-        waitUntil( () -> jobMap.getJob( "expired-job" ) == null, 2000L ) );
+      assertTrue( "expired-trans should be purged", transPurged.await( 2, TimeUnit.SECONDS ) );
+      assertTrue( "expired-job should be purged", jobPurged.await( 2, TimeUnit.SECONDS ) );
+      assertNull( transMap.getTransformation( "expired-trans" ) );
+      assertNull( jobMap.getJob( "expired-job" ) );
       assertNotNull( "running-trans should not be purged", transMap.getTransformation( "running-trans" ) );
       verify( expiredTransMeta ).setRepository( null );
       verify( expiredTrans ).setRepository( null );
@@ -438,7 +473,16 @@ public class CarteSingletonTest {
       }
     };
 
-    JobMap jobMap = new JobMap();
+    CountDownLatch afterErrorPurged = new CountDownLatch( 1 );
+    JobMap jobMap = new JobMap() {
+      @Override
+      public synchronized void removeJob( CarteObjectEntry entry ) {
+        super.removeJob( entry );
+        if ( "after-error-job".equals( entry.getName() ) ) {
+          afterErrorPurged.countDown();
+        }
+      }
+    };
     jobMap.addJob( "after-error-job", "job-1", mockExpiredJob( "log-1" ), mock( JobConfiguration.class ) );
 
     ScheduledExecutorService scheduler =
@@ -446,7 +490,8 @@ public class CarteSingletonTest {
     assertNotNull( "Purge scheduler should be created", scheduler );
     try {
       assertTrue( "after-error-job should be purged on the cycle after an outer exception",
-        waitUntil( () -> jobMap.getJob( "after-error-job" ) == null, 2000L ) );
+        afterErrorPurged.await( 2, TimeUnit.SECONDS ) );
+      assertNull( jobMap.getJob( "after-error-job" ) );
       verify( log, atLeastOnce() ).logError( contains( "Unexpected error during Carte purge cycle" ),
         any( Exception.class ) );
     } finally {

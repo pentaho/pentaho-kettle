@@ -110,6 +110,7 @@ public class CarteSingleton {
   }
 
   private static final long DEFAULT_PURGE_INTERVAL_MS = 20000L;
+  private static final String LOG_WITH_ID = " with id ";
 
   public static void installPurgeTimer( final SlaveServerConfig config, final LogChannelInterface log,
                                         final TransformationMap transformationMap, final JobMap jobMap ) {
@@ -203,17 +204,7 @@ public class CarteSingleton {
         return;
       }
 
-      // Clean up repository resources to prevent memory leaks
-      // This is critical for releasing JackRabbit CachingHierarchyManager instances
-      try {
-        if ( trans.getRepository() != null && trans.getTransMeta() != null ) {
-          trans.getTransMeta().setRepository( null );
-          log.logMinimal( "Cleaned any cached repository metadata" );
-        }
-        trans.setRepository( null );
-      } catch ( Exception e ) {
-        log.logError( "Error cleaning up repository resources for transformation " + entry.getName(), e );
-      }
+      clearTransformationRepository( trans, entry, log );
 
       transformationMap.removeTransformation( entry );
 
@@ -223,10 +214,24 @@ public class CarteSingleton {
       }
 
       log.logMinimal( "Cleaned up transformation "
-        + entry.getName() + " with id " + entry.getId() + " from " + logDate
+        + entry.getName() + LOG_WITH_ID + entry.getId() + " from " + logDate
         + ", diff=" + diffInMinutes );
     } catch ( Exception e ) {
-      logPurgeError( log, "Error purging transformation " + entry.getName() + " with id " + entry.getId(), e );
+      logPurgeError( log, "Error purging transformation " + entry.getName() + LOG_WITH_ID + entry.getId(), e );
+    }
+  }
+
+  private static void clearTransformationRepository( Trans trans, CarteObjectEntry entry, LogChannelInterface log ) {
+    // Clean up repository resources to prevent memory leaks
+    // This is critical for releasing JackRabbit CachingHierarchyManager instances
+    try {
+      if ( trans.getRepository() != null && trans.getTransMeta() != null ) {
+        trans.getTransMeta().setRepository( null );
+        log.logMinimal( "Cleaned any cached repository metadata" );
+      }
+      trans.setRepository( null );
+    } catch ( Exception e ) {
+      log.logError( "Error cleaning up repository resources for transformation " + entry.getName(), e );
     }
   }
 
@@ -253,17 +258,7 @@ public class CarteSingleton {
         LoggingRegistry.getInstance().removeLogChannelFileWriterBuffer( id );
       }
 
-      // Clean up repository resources to prevent memory leaks
-      // This is critical for releasing JackRabbit CachingHierarchyManager instances
-      try {
-        if ( job.getRep() != null && job.getJobMeta() != null ) {
-          job.getJobMeta().setRepository( null );
-          log.logMinimal( "Cleaned any cached repository metadata" );
-        }
-        job.setRepository( null );
-      } catch ( Exception e ) {
-        log.logError( "Error cleaning up repository resources for job " + entry.getName(), e );
-      }
+      clearJobRepository( job, entry, log );
 
       jobMap.removeJob( entry );
 
@@ -272,9 +267,23 @@ public class CarteSingleton {
       }
 
       log.logMinimal( "Cleaned up job "
-        + entry.getName() + " with id " + entry.getId() + " from " + logDate );
+        + entry.getName() + LOG_WITH_ID + entry.getId() + " from " + logDate );
     } catch ( Exception e ) {
-      logPurgeError( log, "Error purging job " + entry.getName() + " with id " + entry.getId(), e );
+      logPurgeError( log, "Error purging job " + entry.getName() + LOG_WITH_ID + entry.getId(), e );
+    }
+  }
+
+  private static void clearJobRepository( Job job, CarteObjectEntry entry, LogChannelInterface log ) {
+    // Clean up repository resources to prevent memory leaks
+    // This is critical for releasing JackRabbit CachingHierarchyManager instances
+    try {
+      if ( job.getRep() != null && job.getJobMeta() != null ) {
+        job.getJobMeta().setRepository( null );
+        log.logMinimal( "Cleaned any cached repository metadata" );
+      }
+      job.setRepository( null );
+    } catch ( Exception e ) {
+      log.logError( "Error cleaning up repository resources for job " + entry.getName(), e );
     }
   }
 

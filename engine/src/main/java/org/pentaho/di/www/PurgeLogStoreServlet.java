@@ -16,7 +16,6 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.List;
 
-import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -46,7 +45,7 @@ public class PurgeLogStoreServlet extends BaseHttpServlet implements CartePlugin
   }
 
   @Override
-  public void doGet( HttpServletRequest request, HttpServletResponse response ) throws ServletException, IOException {
+  public void doGet( HttpServletRequest request, HttpServletResponse response ) {
     if ( isJettyMode() && !request.getContextPath().startsWith( CONTEXT_PATH ) ) {
       return;
     }
@@ -123,29 +122,33 @@ public class PurgeLogStoreServlet extends BaseHttpServlet implements CartePlugin
   }
 
   private void writeResponse( HttpServletResponse response, int statusCode, String resultCode,
-                              boolean useXML, String message ) throws IOException {
-    response.setStatus( statusCode );
-    if ( useXML ) {
-      response.setContentType( "text/xml" );
-      response.setCharacterEncoding( Const.XML_ENCODING );
-      PrintWriter out = response.getWriter();
-      out.print( XMLHandler.getXMLHeader( Const.XML_ENCODING ) );
-      out.print( new WebResult( resultCode, message ).getXML() );
-    } else {
-      response.setContentType( "text/html" );
-      response.setCharacterEncoding( Const.XML_ENCODING );
-      PrintWriter out = response.getWriter();
-      out.println( "<HTML>" );
-      out.println( "<HEAD>" );
-      out.println( "<TITLE>" + BaseMessages.getString( PKG, "PurgeLogStoreServlet.Title" ) + "</TITLE>" );
-      out.println( "<META http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\">" );
-      out.println( "</HEAD>" );
-      out.println( "<BODY>" );
-      out.println( "<H3>" + Encode.forHtml( message ) + "</H3>" );
-      out.print( "<a href=\"" + convertContextPath( GetStatusServlet.CONTEXT_PATH ) + "\">"
-        + BaseMessages.getString( PKG, "TransStatusServlet.BackToStatusPage" ) + "</a><br>" );
-      out.println( "</BODY>" );
-      out.println( "</HTML>" );
+                              boolean useXML, String message ) {
+    try {
+      response.setStatus( statusCode );
+      if ( useXML ) {
+        response.setContentType( "text/xml" );
+        response.setCharacterEncoding( Const.XML_ENCODING );
+        PrintWriter out = response.getWriter();
+        out.print( XMLHandler.getXMLHeader( Const.XML_ENCODING ) );
+        out.print( new WebResult( resultCode, message ).getXML() );
+      } else {
+        response.setContentType( "text/html" );
+        response.setCharacterEncoding( Const.XML_ENCODING );
+        PrintWriter out = response.getWriter();
+        out.println( "<HTML>" );
+        out.println( "<HEAD>" );
+        out.println( "<TITLE>" + BaseMessages.getString( PKG, "PurgeLogStoreServlet.Title" ) + "</TITLE>" );
+        out.println( "<META http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\">" );
+        out.println( "</HEAD>" );
+        out.println( "<BODY>" );
+        out.println( "<H3>" + Encode.forHtml( message ) + "</H3>" );
+        out.print( "<a href=\"" + convertContextPath( GetStatusServlet.CONTEXT_PATH ) + "\">"
+          + BaseMessages.getString( PKG, "TransStatusServlet.BackToStatusPage" ) + "</a><br>" );
+        out.println( "</BODY>" );
+        out.println( "</HTML>" );
+      }
+    } catch ( IOException e ) {
+      logError( BaseMessages.getString( PKG, "PurgeLogStoreServlet.Error.Unexpected" ), e );
     }
   }
 
