@@ -69,8 +69,8 @@ public class KettleLogStoreTest {
       purgedLatch.await( 3, TimeUnit.SECONDS ) );
     assertTrue( "Cleaner should have run at least twice (recovering after first exception)",
       invocations.get() >= 2 );
-    assertTrue( "Expired log line for ch-1 should be purged on subsequent cycle after failure",
-      flakyBuffer.getBuffer( "ch-1", false ).isEmpty() );
+    assertEquals( "Expired log line for ch-1 should be purged on subsequent cycle after failure",
+      0, flakyBuffer.getBuffer( "ch-1", false ).length() );
     assertTrue( "Cleaner error should be logged via Kettle logging rather than printStackTrace",
       flakyBuffer.getBuffer().toString().contains( "Unexpected error during KettleLogStore cleanup cycle" ) );
   }
