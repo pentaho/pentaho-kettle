@@ -46,6 +46,8 @@ import javax.xml.stream.events.XMLEvent;
 import static org.junit.Assert.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -304,6 +306,26 @@ public class XMLInputStreamTest {
         "Rates Swap Cross_Currency_Basis 6 MNTH EURUSD EUR-EuroSTR-OIS Compound 1 DAYS USD-SOFR-OIS "
             + "Compound 1 DAYS 20261114",
         "hello world" );
+  }
+
+  @Test
+  public void testCharacterEventsAreNotCoalescedWhenValueFieldIsDisabled() throws Exception {
+    XMLEventFactory eventFactory = XMLEventFactory.newDefaultFactory();
+    List<XMLEvent> events = Arrays.asList(
+        eventFactory.createStartElement( new QName( "FullNm" ), null, null ),
+        eventFactory.createCharacters( "hello " ),
+        eventFactory.createCharacters( "world" ),
+        eventFactory.createEndElement( new QName( "FullNm" ), null ) );
+    XMLEventReader eventReader = createEventReader( events );
+    XMLInputFactory inputFactory = mock( XMLInputFactory.class );
+    when( inputFactory.createXMLEventReader( any( InputStream.class ), any() ) ).thenReturn( eventReader );
+
+    xmlInputStreamMeta.setIncludeXmlDataValueField( false );
+    xmlInputStreamMeta.setFilename( createTestFile( "<root/>" ) );
+
+    doTest( inputFactory );
+
+    verify( eventReader, never() ).peek();
   }
 
   private void assertCharacterValueRows( String... expectedValues ) {

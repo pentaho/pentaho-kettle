@@ -417,8 +417,8 @@ public class XMLInputStream extends BaseStep implements StepInterface {
         if ( data.pos_xml_data_name >= 0 ) {
           outputRowData[data.pos_xml_data_name] = data.elementName[data.elementLevel];
         }
-        String xml_data_value = readCoalescedCharacters( e );
         if ( data.pos_xml_data_value >= 0 ) {
+          String xml_data_value = readCoalescedCharacters( e );
           if ( meta.isEnableTrim() ) {
             // optional trim is also eliminating white spaces, tab, cr, lf
             xml_data_value = Const.trim( xml_data_value );
