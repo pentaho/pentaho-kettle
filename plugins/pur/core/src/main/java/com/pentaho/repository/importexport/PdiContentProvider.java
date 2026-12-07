@@ -123,7 +123,6 @@ public class PdiContentProvider implements IPdiContentProvider {
     return getVariables( kettleFilePath, null );
   }
 
-  @Override
   public Map<String, String> getVariables( String kettleFilePath, String projectDir ) {
     Map<String, String> userVariables = new HashMap<>();
 
@@ -155,7 +154,6 @@ public class PdiContentProvider implements IPdiContentProvider {
     return getVariables( obj, null );
   }
 
-  @Override
   public Map<String, String> getVariables( Object obj, String projectDir ) {
     Map<String, String> userVariables = new HashMap<>();
 
