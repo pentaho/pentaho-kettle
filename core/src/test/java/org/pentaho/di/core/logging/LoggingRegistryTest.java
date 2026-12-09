@@ -402,7 +402,7 @@ public class LoggingRegistryTest {
       CountDownLatch secondCycleCompleted = new CountDownLatch( 1 );
       LoggingObjectInterface throwingObj = mock( LoggingObjectInterface.class );
       when( throwingObj.getLogChannelId() )
-        .thenThrow( new AssertionError( "Simulated registry purge Error" ) )
+        .thenThrow( new IllegalStateException( "Simulated registry purge failure" ) )
         .thenReturn( null );
       loggingRegistry.enqueueForPurge( throwingObj );
       populateLoggingRegistry( 15, loggingRegistry, true, false );

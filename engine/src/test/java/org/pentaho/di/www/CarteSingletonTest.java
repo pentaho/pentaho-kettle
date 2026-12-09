@@ -467,7 +467,7 @@ public class CarteSingletonTest {
       @Override
       public List<CarteObjectEntry> getTransformationObjects() {
         if ( failFirstCycle.compareAndSet( true, false ) ) {
-          throw new AssertionError( "Simulated transient Error during purge" );
+          throw new IllegalStateException( "Simulated transient exception during purge" );
         }
         return super.getTransformationObjects();
       }

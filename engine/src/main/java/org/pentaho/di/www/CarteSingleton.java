@@ -159,21 +159,19 @@ public class CarteSingleton {
     return null;
   }
 
-  @SuppressWarnings( "java:S1181" ) // ScheduledExecutorService suppresses future runs if any Throwable escapes
   private static void runPurgeCycle( int objectTimeout, LogChannelInterface log,
                                      TransformationMap transformationMap, JobMap jobMap ) {
     try {
       purgeStaleObjects( objectTimeout, log, transformationMap, jobMap );
-    } catch ( Throwable t ) {
-      logPurgeError( log, "Unexpected error during Carte purge cycle", t );
+    } catch ( Exception e ) {
+      logPurgeError( log, "Unexpected error during Carte purge cycle", e );
     }
   }
 
-  @SuppressWarnings( "java:S1181" ) // Logging listener failures must not terminate the scheduled purge task
   private static void logPurgeError( LogChannelInterface log, String message, Throwable t ) {
     try {
       log.logError( message, t );
-    } catch ( Throwable ignored ) {
+    } catch ( Exception ignored ) {
       // Avoid letting logging errors terminate the scheduled task
     }
   }

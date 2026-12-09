@@ -59,7 +59,7 @@ All three background purge timers are migrated from `java.util.Timer` to named d
 
 ```mermaid
 flowchart TD
-  Tick["ScheduledExecutorService tick (scheduleWithFixedDelay)"] --> OuterTry["runPurgeCycle() - outer try/catch (Throwable)"]
+  Tick["ScheduledExecutorService tick (scheduleWithFixedDelay)"] --> OuterTry["runPurgeCycle() - outer try/catch (Exception)"]
   OuterTry --> TransLoop["For each entry in TransformationMap snapshot"]
   TransLoop --> TransTry["purgeStaleTransformation() - per-entry try/catch (Exception)"]
   TransTry -->|"null-safe lookup / local logDate"| TransClean["clearTransformationRepository() + remove + discardLines"]
@@ -68,14 +68,14 @@ flowchart TD
   JobLoop --> JobTry["purgeStaleJob() - per-entry try/catch (Exception)"]
   JobTry -->|"local job logChannelId / local logDate"| JobClean["removeFileWriterBuffer + clearJobRepository() + remove + discardLines"]
   JobTry -->|"exception on 1 entry"| LogJobErr["logPurgeError() -> continue to next entry"]
-  OuterTry -->|"Error / unexpected Throwable"| LogOuterErr["logPurgeError() (defensively wrapped)"]
+  OuterTry -->|"unexpected Exception"| LogOuterErr["logPurgeError() (defensively wrapped)"]
   LogOuterErr --> NextTick["Future scheduled cycles continue uninterrupted"]
   JobLoop --> NextTick
 ```
 
 Key invariants:
 
-- **No silent task cancellation:** `ScheduledExecutorService` suppresses all future runs if any `Throwable` escapes its `Runnable`, without invoking the thread's `UncaughtExceptionHandler`. Each scheduled task therefore wraps both the outer cycle and its error-logging fallback in `try/catch (Throwable)` (annotated with documented `@SuppressWarnings("java:S1181")`), ensuring even a transient `Error` cannot permanently disable purging.
+- **No silent task cancellation on exceptions:** `ScheduledExecutorService` suppresses all future runs if an uncaught exception escapes its `Runnable`. Each scheduled task therefore wraps both the outer cycle and its error-logging fallback in `try/catch (Exception)`, while letting fatal JVM `Error`s propagate normally rather than swallowing them.
 - **No overlapping sweeps:** `scheduleWithFixedDelay` guarantees sequential execution without needing an `AtomicBoolean busy` guard.
 - **Per-entry isolation (`CarteSingleton`):** `purgeStaleTransformation` and `purgeStaleJob` isolate each entry in its own `try/catch (Exception)` and extract repository cleanup into `clearTransformationRepository` and `clearJobRepository`. A failure on one transformation or job is logged and never prevents remaining entries from being purged.
 - **Null-safety & TOCTOU fixes:**
