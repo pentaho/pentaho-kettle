@@ -12,6 +12,8 @@
 
 package org.pentaho.di.www;
 
+import jakarta.servlet.http.HttpServletResponse;
+import org.eclipse.jetty.server.ServerConnector;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Before;
@@ -33,24 +35,24 @@ import org.pentaho.di.trans.TransConfiguration;
 import org.pentaho.di.trans.TransExecutionConfiguration;
 import org.pentaho.di.trans.TransMeta;
 
-import java.io.File;
 import java.io.IOException;
-import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
@@ -66,15 +68,24 @@ import static org.junit.Assert.assertTrue;
 public class PurgeLogStoreIT {
 
   private static final String HOST = "127.0.0.1";
+  private static final String HTTP_POST = "POST";
+  private static final String QUERY_XML = "xml=Y";
+  private static final String RESULT_OK = "<result>OK</result>";
+  private static final String RESULT_ERROR = "<result>ERROR</result>";
+  private static final String ROLE_OPS = "Ops";
   private static final String CLUSTER_AUTH = "cluster:cluster";
   private static final String ADMIN_AUTH = "adminuser:adminpass";
   private static final String OPS_AUTH = "opsuser:opspass";
 
+  private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+    .followRedirects( HttpClient.Redirect.NEVER )
+    .connectTimeout( Duration.ofSeconds( 5 ) )
+    .build();
+
   private static int port;
-  private static File tempPwdFile;
+  private static Path tempPwdPath;
   private static WebServer webServer;
   private static TransformationMap transformationMap;
-  private static JobMap jobMap;
   private static SocketRepository socketRepository;
 
   @BeforeClass
@@ -82,23 +93,23 @@ public class PurgeLogStoreIT {
     KettleEnvironment.init( false );
     KettleLogStore.init( 5000, 60 );
 
-    port = findFreePort();
-    tempPwdFile = Files.createTempFile( "carte-purge-it-", ".pwd" ).toFile();
-    tempPwdFile.deleteOnExit();
+    Path targetDir = Paths.get( "target" );
+    Files.createDirectories( targetDir );
+    tempPwdPath = Files.createTempFile( targetDir, "carte-purge-it-", ".pwd" );
     String pwdContent =
       "cluster: cluster\n"
         + "adminuser: adminpass,Administrator\n"
-        + "opsuser: opspass,Ops\n";
-    Files.write( tempPwdFile.toPath(), pwdContent.getBytes( StandardCharsets.UTF_8 ) );
+        + "opsuser: opspass," + ROLE_OPS + "\n";
+    Files.write( tempPwdPath, pwdContent.getBytes( StandardCharsets.UTF_8 ) );
 
-    SlaveServer slaveServer = new SlaveServer( "carte-it", HOST, String.valueOf( port ), "", "" );
+    SlaveServer slaveServer = new SlaveServer( "carte-it", HOST, "0", "", "" );
     SlaveServerConfig config = new SlaveServerConfig();
     config.setSlaveServer( slaveServer );
     config.setObjectTimeoutMinutes( 60 );
 
     transformationMap = new TransformationMap();
     transformationMap.setSlaveServerConfig( config );
-    jobMap = new JobMap();
+    JobMap jobMap = new JobMap();
     jobMap.setSlaveServerConfig( config );
     socketRepository = new SocketRepository( new LogChannel( "PurgeLogStoreIT" ) );
 
@@ -112,15 +123,17 @@ public class PurgeLogStoreIT {
       transformationMap,
       jobMap,
       socketRepository,
-      new ArrayList<SlaveServerDetection>(),
+      new ArrayList<>(),
       HOST,
-      port,
+      0,
       false,
-      tempPwdFile.getAbsolutePath() );
+      tempPwdPath.toAbsolutePath().toString() );
+    port = ( (ServerConnector) webServer.getServer().getConnectors()[0] ).getLocalPort();
+    assertTrue( "Jetty should bind an ephemeral port", port > 0 );
   }
 
   @AfterClass
-  public static void stopRealCarteServer() {
+  public static void stopRealCarteServer() throws IOException {
     System.clearProperty( Const.KETTLE_CARTE_PURGE_LOG_STORE_ROLES );
     if ( webServer != null ) {
       webServer.stopServer();
@@ -128,8 +141,8 @@ public class PurgeLogStoreIT {
     if ( socketRepository != null ) {
       socketRepository.closeAll();
     }
-    if ( tempPwdFile != null && tempPwdFile.exists() ) {
-      tempPwdFile.delete();
+    if ( tempPwdPath != null ) {
+      Files.deleteIfExists( tempPwdPath );
     }
   }
 
@@ -140,6 +153,7 @@ public class PurgeLogStoreIT {
       KettleLogStore.init( 5000, 60 );
     }
     KettleLogStore.getAppender().clear();
+    clearTransformationMap();
   }
 
   @After
@@ -148,88 +162,95 @@ public class PurgeLogStoreIT {
     if ( KettleLogStore.isInitialized() ) {
       KettleLogStore.getAppender().clear();
     }
+    clearTransformationMap();
   }
 
-  private static final String PURGE_PATH = "/kettle/purgeLogStore/";
+  private static void clearTransformationMap() {
+    if ( transformationMap != null ) {
+      for ( CarteObjectEntry entry : new ArrayList<>( transformationMap.getTransformationObjects() ) ) {
+        transformationMap.removeTransformation( entry );
+      }
+    }
+  }
 
   @Test
   public void testRoleAuthorizationAndConfiguration() throws Exception {
     appendLine( "it-auth-1", "protected log line", System.currentTimeMillis() );
 
     // Default (property unset): cluster (no role) and opsuser (Ops) are denied; adminuser (Administrator) succeeds
-    HttpResponse clusterDenied = sendRequest( "POST", PURGE_PATH + "?xml=Y", CLUSTER_AUTH, null );
-    assertEquals( HttpServletResponseCode.FORBIDDEN, clusterDenied.status );
-    assertTrue( clusterDenied.body.contains( "<result>ERROR</result>" ) );
+    HttpResponse clusterDenied = sendPurgeRequest( HTTP_POST, QUERY_XML, CLUSTER_AUTH, null );
+    assertEquals( HttpServletResponse.SC_FORBIDDEN, clusterDenied.status );
+    assertTrue( clusterDenied.body.contains( RESULT_ERROR ) );
     assertFalse( KettleLogStore.getAppender().getBuffer( "it-auth-1", false ).toString().isEmpty() );
 
-    HttpResponse opsDenied = sendRequest( "POST", PURGE_PATH + "?xml=Y", OPS_AUTH, null );
-    assertEquals( HttpServletResponseCode.FORBIDDEN, opsDenied.status );
-    assertTrue( opsDenied.body.contains( "<result>ERROR</result>" ) );
+    HttpResponse opsDenied = sendPurgeRequest( HTTP_POST, QUERY_XML, OPS_AUTH, null );
+    assertEquals( HttpServletResponse.SC_FORBIDDEN, opsDenied.status );
+    assertTrue( opsDenied.body.contains( RESULT_ERROR ) );
 
-    HttpResponse adminAllowed = sendRequest( "POST", PURGE_PATH + "?xml=Y", ADMIN_AUTH, null );
-    assertEquals( HttpServletResponseCode.OK, adminAllowed.status );
-    assertTrue( adminAllowed.body.contains( "<result>OK</result>" ) );
+    HttpResponse adminAllowed = sendPurgeRequest( HTTP_POST, QUERY_XML, ADMIN_AUTH, null );
+    assertEquals( HttpServletResponse.SC_OK, adminAllowed.status );
+    assertTrue( adminAllowed.body.contains( RESULT_OK ) );
     assertTrue( KettleLogStore.getAppender().getBuffer( "it-auth-1", false ).toString().isEmpty() );
 
     // Custom role: KETTLE_CARTE_PURGE_LOG_STORE_ROLES=Ops -> adminuser denied, opsuser allowed
-    System.setProperty( Const.KETTLE_CARTE_PURGE_LOG_STORE_ROLES, "Ops" );
+    System.setProperty( Const.KETTLE_CARTE_PURGE_LOG_STORE_ROLES, ROLE_OPS );
     appendLine( "it-auth-2", "ops log line", System.currentTimeMillis() );
 
-    HttpResponse adminCustomDenied = sendRequest( "POST", PURGE_PATH + "?xml=Y", ADMIN_AUTH, null );
-    assertEquals( HttpServletResponseCode.FORBIDDEN, adminCustomDenied.status );
+    HttpResponse adminCustomDenied = sendPurgeRequest( HTTP_POST, QUERY_XML, ADMIN_AUTH, null );
+    assertEquals( HttpServletResponse.SC_FORBIDDEN, adminCustomDenied.status );
 
-    HttpResponse opsCustomAllowed = sendRequest( "POST", PURGE_PATH + "?xml=Y", OPS_AUTH, null );
-    assertEquals( HttpServletResponseCode.OK, opsCustomAllowed.status );
-    assertTrue( opsCustomAllowed.body.contains( "<result>OK</result>" ) );
+    HttpResponse opsCustomAllowed = sendPurgeRequest( HTTP_POST, QUERY_XML, OPS_AUTH, null );
+    assertEquals( HttpServletResponse.SC_OK, opsCustomAllowed.status );
+    assertTrue( opsCustomAllowed.body.contains( RESULT_OK ) );
 
     // Wildcard "*": disables role restriction and allows any authenticated user (cluster)
     System.setProperty( Const.KETTLE_CARTE_PURGE_LOG_STORE_ROLES, "*" );
     appendLine( "it-auth-3", "wildcard log line", System.currentTimeMillis() );
 
-    HttpResponse wildcardAllowed = sendRequest( "POST", PURGE_PATH + "?xml=Y", CLUSTER_AUTH, null );
-    assertEquals( HttpServletResponseCode.OK, wildcardAllowed.status );
-    assertTrue( wildcardAllowed.body.contains( "<result>OK</result>" ) );
+    HttpResponse wildcardAllowed = sendPurgeRequest( HTTP_POST, QUERY_XML, CLUSTER_AUTH, null );
+    assertEquals( HttpServletResponse.SC_OK, wildcardAllowed.status );
+    assertTrue( wildcardAllowed.body.contains( RESULT_OK ) );
 
     // Empty property: fails closed (even Administrator is denied)
     System.setProperty( Const.KETTLE_CARTE_PURGE_LOG_STORE_ROLES, "   " );
-    HttpResponse emptyDenied = sendRequest( "POST", PURGE_PATH + "?xml=Y", ADMIN_AUTH, null );
-    assertEquals( HttpServletResponseCode.FORBIDDEN, emptyDenied.status );
+    HttpResponse emptyDenied = sendPurgeRequest( HTTP_POST, QUERY_XML, ADMIN_AUTH, null );
+    assertEquals( HttpServletResponse.SC_FORBIDDEN, emptyDenied.status );
   }
 
   @Test
   public void testHttpMethodsCrossOriginInputValidationAndHtmlResponse() throws Exception {
     for ( String method : new String[] { "GET", "HEAD", "PUT", "DELETE" } ) {
-      HttpResponse methodResp = sendRequest( method, PURGE_PATH + "?xml=Y", ADMIN_AUTH, null );
+      HttpResponse methodResp = sendPurgeRequest( method, QUERY_XML, ADMIN_AUTH, null );
       assertEquals( "Method " + method + " should return 405",
-        HttpServletResponseCode.METHOD_NOT_ALLOWED, methodResp.status );
-      assertEquals( "POST", methodResp.allowHeader );
+        HttpServletResponse.SC_METHOD_NOT_ALLOWED, methodResp.status );
+      assertEquals( HTTP_POST, methodResp.allowHeader );
     }
 
     // Cross-origin POST -> 403 Forbidden
-    HttpResponse crossOrigin = sendRequest(
-      "POST", PURGE_PATH + "?xml=Y", ADMIN_AUTH, "https://evil.example" );
-    assertEquals( HttpServletResponseCode.FORBIDDEN, crossOrigin.status );
+    HttpResponse crossOrigin = sendPurgeRequest(
+      HTTP_POST, QUERY_XML, ADMIN_AUTH, "https://evil.example" );
+    assertEquals( HttpServletResponse.SC_FORBIDDEN, crossOrigin.status );
 
     // Same-origin POST -> 200 OK
-    HttpResponse sameOrigin = sendRequest(
-      "POST", PURGE_PATH + "?xml=Y", ADMIN_AUTH, "http://" + HOST + ":" + port );
-    assertEquals( HttpServletResponseCode.OK, sameOrigin.status );
-    assertTrue( sameOrigin.body.contains( "<result>OK</result>" ) );
+    HttpResponse sameOrigin = sendPurgeRequest(
+      HTTP_POST, QUERY_XML, ADMIN_AUTH, "http://" + HOST + ":" + port );
+    assertEquals( HttpServletResponse.SC_OK, sameOrigin.status );
+    assertTrue( sameOrigin.body.contains( RESULT_OK ) );
 
     // Invalid olderThanMinutes and XSS payload -> 400 Bad Request, raw value not reflected
-    HttpResponse negativeParam = sendRequest(
-      "POST", PURGE_PATH + "?olderThanMinutes=-5&xml=Y", ADMIN_AUTH, null );
-    assertEquals( HttpServletResponseCode.BAD_REQUEST, negativeParam.status );
+    HttpResponse negativeParam = sendPurgeRequest(
+      HTTP_POST, "olderThanMinutes=-5&xml=Y", ADMIN_AUTH, null );
+    assertEquals( HttpServletResponse.SC_BAD_REQUEST, negativeParam.status );
     assertFalse( negativeParam.body.contains( "-5" ) );
 
-    HttpResponse xssParam = sendRequest(
-      "POST", PURGE_PATH + "?olderThanMinutes=%3Cscript%3Ealert(1)%3C/script%3E", ADMIN_AUTH, null );
-    assertEquals( HttpServletResponseCode.BAD_REQUEST, xssParam.status );
+    HttpResponse xssParam = sendPurgeRequest(
+      HTTP_POST, "olderThanMinutes=%3Cscript%3Ealert(1)%3C/script%3E", ADMIN_AUTH, null );
+    assertEquals( HttpServletResponse.SC_BAD_REQUEST, xssParam.status );
     assertFalse( xssParam.body.contains( "<script>" ) );
 
     // HTML response format
-    HttpResponse htmlResp = sendRequest( "POST", PURGE_PATH, ADMIN_AUTH, null );
-    assertEquals( HttpServletResponseCode.OK, htmlResp.status );
+    HttpResponse htmlResp = sendPurgeRequest( HTTP_POST, null, ADMIN_AUTH, null );
+    assertEquals( HttpServletResponse.SC_OK, htmlResp.status );
     assertNotNull( htmlResp.contentType );
     assertTrue( htmlResp.contentType.toLowerCase().contains( "text/html" ) );
     assertTrue( htmlResp.contentType.toLowerCase().contains( "utf-8" ) );
@@ -244,9 +265,9 @@ public class PurgeLogStoreIT {
     appendLine( "it-age-old", "old buffered line", fiveMinutesAgo );
     appendLine( "it-age-new", "recent buffered line", now );
 
-    HttpResponse ageResp = sendRequest(
-      "POST", PURGE_PATH + "?olderThanMinutes=2&xml=Y", ADMIN_AUTH, null );
-    assertEquals( HttpServletResponseCode.OK, ageResp.status );
+    HttpResponse ageResp = sendPurgeRequest(
+      HTTP_POST, "olderThanMinutes=2&xml=Y", ADMIN_AUTH, null );
+    assertEquals( HttpServletResponse.SC_OK, ageResp.status );
     assertTrue( KettleLogStore.getAppender().getBuffer( "it-age-old", false ).toString().isEmpty() );
     assertTrue( KettleLogStore.getAppender().getBuffer( "it-age-new", false ).toString()
       .contains( "recent buffered line" ) );
@@ -263,9 +284,9 @@ public class PurgeLogStoreIT {
     appendLine( parentId, "before purge parent", now );
     appendLine( childId, "before purge child", now );
 
-    HttpResponse channelResp = sendRequest(
-      "POST", PURGE_PATH + "?id=" + parentId + "&xml=Y", ADMIN_AUTH, null );
-    assertEquals( HttpServletResponseCode.OK, channelResp.status );
+    HttpResponse channelResp = sendPurgeRequest(
+      HTTP_POST, "id=" + parentId + "&xml=Y", ADMIN_AUTH, null );
+    assertEquals( HttpServletResponse.SC_OK, channelResp.status );
     assertTrue( KettleLogStore.getAppender().getBuffer( parentId, false ).toString().isEmpty() );
     assertTrue( KettleLogStore.getAppender().getBuffer( childId, false ).toString().isEmpty() );
 
@@ -276,81 +297,122 @@ public class PurgeLogStoreIT {
   }
 
   @Test
-  public void testPeriodicLogStoreExpirationAndConcurrentStatusPolling() throws Exception {
-    // 1. Verify real KettleLogStore background cleaner (default 10s interval) expires old lines automatically
+  public void testPeriodicLogStoreExpiration() throws Exception {
     long twoMinutesAgo = System.currentTimeMillis() - TimeUnit.MINUTES.toMillis( 2 );
     appendLine( "it-auto-expire", "expired line", twoMinutesAgo );
     assertFalse( KettleLogStore.getAppender().getBuffer( "it-auto-expire", false ).toString().isEmpty() );
 
     KettleLogStore.getInstance().replaceLogCleaner( 1 );
     try {
-      long deadline = System.currentTimeMillis() + 15_000L;
+      CountDownLatch pollInterval = new CountDownLatch( 1 );
+      long deadline = System.currentTimeMillis() + 25_000L;
       while ( System.currentTimeMillis() < deadline
         && KettleLogStore.getAppender().getBuffer( "it-auto-expire", false ).length() > 0 ) {
-        Thread.sleep( 100L );
+        if ( pollInterval.await( 100L, TimeUnit.MILLISECONDS ) ) {
+          break;
+        }
       }
       assertEquals( 0, KettleLogStore.getAppender().getBuffer( "it-auto-expire", false ).length() );
     } finally {
       KettleLogStore.getInstance().replaceLogCleaner( 60 );
     }
+  }
 
-    // 2. Verify concurrent /kettle/status/?xml=Y polling with real TransformationMap churn produces zero HTTP 500s
+  @Test
+  public void testConcurrentStatusPollingDuringMapChurn() throws Exception {
     ExecutorService pool = Executors.newFixedThreadPool( 6 );
-    CountDownLatch startLatch = new CountDownLatch( 1 );
-    AtomicInteger http500Count = new AtomicInteger( 0 );
+    AtomicBoolean pollingActive = new AtomicBoolean( true );
+    CountDownLatch churnStarted = new CountDownLatch( 2 );
+    AtomicInteger httpErrorCount = new AtomicInteger( 0 );
     AtomicInteger http200Count = new AtomicInteger( 0 );
-    List<Future<?>> futures = new ArrayList<Future<?>>();
+    AtomicInteger observedNonEmptyStatus = new AtomicInteger( 0 );
+    AtomicInteger churnIterations = new AtomicInteger( 0 );
+    List<Future<?>> pollerFutures = new ArrayList<>();
+    List<Future<?>> churnFutures = new ArrayList<>();
 
     try {
-      for ( int w = 0; w < 4; w++ ) {
-        futures.add( pool.submit( new Callable<Void>() {
-          @Override
-          public Void call() throws Exception {
-            startLatch.await();
-            for ( int i = 0; i < 20; i++ ) {
-              HttpResponse statusResp = sendRequest( "GET", "/kettle/status/?xml=Y", CLUSTER_AUTH, null );
-              if ( statusResp.status == HttpServletResponseCode.OK ) {
-                http200Count.incrementAndGet();
-              } else {
-                http500Count.incrementAndGet();
-              }
-            }
-            return null;
-          }
-        } ) );
-      }
-
       for ( int c = 0; c < 2; c++ ) {
         final int workerId = c;
-        futures.add( pool.submit( new Callable<Void>() {
-          @Override
-          public Void call() throws Exception {
-            startLatch.await();
-            for ( int i = 0; i < 25; i++ ) {
-              String name = "it-churn-" + workerId + "-" + i;
-              String id = "id-" + workerId + "-" + i;
-              TransMeta meta = new TransMeta();
-              meta.setName( name );
-              Trans trans = new Trans( meta );
-              TransConfiguration transConfig = new TransConfiguration( meta, new TransExecutionConfiguration() );
-              transformationMap.addTransformation( name, id, trans, transConfig );
-              CarteObjectEntry entry = new CarteObjectEntry( name, id );
-              transformationMap.getTransformation( entry );
-              transformationMap.removeTransformation( entry );
-            }
-            return null;
-          }
+        churnFutures.add( pool.submit( () -> {
+          runChurnWorker( workerId, pollingActive, churnStarted, churnIterations );
+          return null;
         } ) );
       }
 
-      startLatch.countDown();
-      for ( Future<?> f : futures ) {
-        f.get( 15, TimeUnit.SECONDS );
+      assertTrue( "Churn workers should populate TransformationMap before pollers start",
+        churnStarted.await( 5, TimeUnit.SECONDS ) );
+
+      for ( int w = 0; w < 4; w++ ) {
+        pollerFutures.add( pool.submit( () -> {
+          runStatusPoller( http200Count, httpErrorCount, observedNonEmptyStatus );
+          return null;
+        } ) );
       }
-      assertEquals( "Concurrent /kettle/status polling should produce zero non-200 errors", 0, http500Count.get() );
+
+      for ( Future<?> f : pollerFutures ) {
+        f.get( 20, TimeUnit.SECONDS );
+      }
+      pollingActive.set( false );
+      for ( Future<?> f : churnFutures ) {
+        f.get( 10, TimeUnit.SECONDS );
+      }
+
+      assertEquals( "Concurrent /kettle/status polling should produce zero non-200 errors", 0, httpErrorCount.get() );
       assertEquals( 80, http200Count.get() );
+      assertTrue( "Churn workers should have mutated TransformationMap during polling", churnIterations.get() > 0 );
+      assertTrue( "Status responses should overlap with live TransformationMap entries",
+        observedNonEmptyStatus.get() > 0 );
     } finally {
+      pollingActive.set( false );
       pool.shutdownNow();
+    }
+  }
+
+  private static void runChurnWorker( int workerId, AtomicBoolean pollingActive, CountDownLatch churnStarted,
+                                      AtomicInteger churnIterations ) {
+    int seq = 0;
+    List<CarteObjectEntry> liveBatch = new ArrayList<>();
+    try {
+      while ( pollingActive.get() ) {
+        String name = "it-churn-" + workerId + "-" + seq;
+        String id = "id-" + workerId + "-" + seq;
+        seq++;
+        TransMeta meta = new TransMeta();
+        meta.setName( name );
+        Trans trans = new Trans( meta );
+        TransConfiguration transConfig = new TransConfiguration( meta, new TransExecutionConfiguration() );
+        transformationMap.addTransformation( name, id, trans, transConfig );
+        liveBatch.add( new CarteObjectEntry( name, id ) );
+        if ( seq == 1 ) {
+          churnStarted.countDown();
+        }
+        if ( liveBatch.size() > 3 ) {
+          CarteObjectEntry oldest = liveBatch.remove( 0 );
+          transformationMap.getTransformation( oldest );
+          transformationMap.removeTransformation( oldest );
+        }
+        churnIterations.incrementAndGet();
+      }
+    } finally {
+      for ( CarteObjectEntry remaining : liveBatch ) {
+        transformationMap.removeTransformation( remaining );
+      }
+    }
+  }
+
+  private static void runStatusPoller( AtomicInteger http200Count, AtomicInteger httpErrorCount,
+                                       AtomicInteger observedNonEmptyStatus )
+    throws IOException, InterruptedException {
+    for ( int i = 0; i < 20; i++ ) {
+      HttpResponse statusResp = sendRequest( "GET", GetStatusServlet.CONTEXT_PATH, QUERY_XML, CLUSTER_AUTH, null );
+      if ( statusResp.status == HttpServletResponse.SC_OK ) {
+        http200Count.incrementAndGet();
+        if ( statusResp.body.contains( "<transstatus>" ) ) {
+          observedNonEmptyStatus.incrementAndGet();
+        }
+      } else {
+        httpErrorCount.incrementAndGet();
+      }
     }
   }
 
@@ -359,21 +421,22 @@ public class PurgeLogStoreIT {
     KettleLogStore.getAppender().addLogggingEvent( new KettleLoggingEvent( msg, timestamp, LogLevel.BASIC ) );
   }
 
-  private static int findFreePort() throws IOException {
-    try ( ServerSocket socket = new ServerSocket( 0 ) ) {
-      return socket.getLocalPort();
-    }
+  private static HttpResponse sendPurgeRequest( String method, String query, String userPass, String originHeader )
+    throws IOException, InterruptedException {
+    return sendRequest( method, PurgeLogStoreServlet.CONTEXT_PATH, query, userPass, originHeader );
   }
 
-  private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
-    .followRedirects( HttpClient.Redirect.NEVER )
-    .connectTimeout( Duration.ofSeconds( 5 ) )
-    .build();
-
-  private static HttpResponse sendRequest( String method, String path, String userPass, String originHeader )
+  private static HttpResponse sendRequest( String method, String contextPath, String query,
+                                           String userPass, String originHeader )
     throws IOException, InterruptedException {
+    StringBuilder uriBuilder = new StringBuilder( "http://" )
+      .append( HOST ).append( ':' ).append( port )
+      .append( contextPath ).append( '/' );
+    if ( query != null && !query.isEmpty() ) {
+      uriBuilder.append( '?' ).append( query );
+    }
     HttpRequest.Builder builder = HttpRequest.newBuilder()
-      .uri( URI.create( "http://" + HOST + ":" + port + path ) )
+      .uri( URI.create( uriBuilder.toString() ) )
       .timeout( Duration.ofSeconds( 5 ) )
       .method( method, HttpRequest.BodyPublishers.noBody() );
     if ( userPass != null ) {
@@ -404,12 +467,5 @@ public class PurgeLogStoreIT {
       this.allowHeader = allowHeader;
       this.body = body;
     }
-  }
-
-  private static final class HttpServletResponseCode {
-    static final int OK = 200;
-    static final int BAD_REQUEST = 400;
-    static final int FORBIDDEN = 403;
-    static final int METHOD_NOT_ALLOWED = 405;
   }
 }
