@@ -16,12 +16,16 @@ package org.pentaho.di.www;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
 
 import java.util.List;
 
 import org.junit.Before;
 import org.junit.Test;
+import org.pentaho.di.trans.Trans;
+import org.pentaho.di.trans.TransConfiguration;
 
 public class TransformationMapTest {
 
@@ -66,6 +70,19 @@ public class TransformationMapTest {
     List<SocketPortAllocation> actualResult = transformationMap.getHostServerSocketPorts( TEST_HOST );
     assertNotNull( actualResult );
     assertTrue( actualResult.isEmpty() );
+  }
+
+  @Test
+  public void getTransformationAndConfigurationReturnNullWhenRemovedConcurrently() {
+    Trans trans = mock( Trans.class );
+    TransConfiguration config = mock( TransConfiguration.class );
+    transformationMap.addTransformation( TEST_TRANSFORMATION_NAME, CLUSTERED_RUN_ID, trans, config );
+
+    CarteObjectEntry entry = transformationMap.getTransformationObjects().get( 0 );
+    transformationMap.removeTransformation( entry );
+
+    assertNull( transformationMap.getTransformation( entry ) );
+    assertNull( transformationMap.getConfiguration( entry ) );
   }
 
 }

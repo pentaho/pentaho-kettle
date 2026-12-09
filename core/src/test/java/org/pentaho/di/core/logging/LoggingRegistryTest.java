@@ -27,6 +27,8 @@ import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.Matchers.lessThan;
 import static org.junit.Assert.assertEquals;
@@ -36,6 +38,8 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThat;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @RunWith( MockitoJUnitRunner.class )
 public class LoggingRegistryTest {
@@ -363,5 +367,66 @@ public class LoggingRegistryTest {
     childrenMap.put( "8a7d5e5e-ef7b-4c5d-9e41-92f46aa84a79", new ArrayList<>( Arrays.asList( "ee723784-6875-4055-8be9-504f0c4bfb9e", "92d7d8f7-0cb8-416c-b728-a1d7fb998b8f" ) ) );
 
     return childrenMap;
+  }
+
+  @Test
+  public void testPurgeRegistryHandlesNullLogChannelIdSafely() {
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 10 );
+    loggingRegistry.reset();
+
+    LoggingObjectInterface nullIdObj = mock( LoggingObjectInterface.class );
+    when( nullIdObj.getLogChannelId() ).thenReturn( null );
+    loggingRegistry.enqueueForPurge( nullIdObj );
+
+    populateLoggingRegistry( 15, loggingRegistry, true, false );
+
+    // Should not throw NPE when purging with a null logChannelId entry in the queue
+    loggingRegistry.invokePurge();
+    assertThat( loggingRegistry.getRegistryMapSize(), lessThan( 10 ) );
+    assertTrue( loggingRegistry.getPurgedObjectCount() > 0 );
+  }
+
+  @Test
+  public void testPurgeTimerSurvivesUncaughtExceptionAndContinuesPurging() throws Exception {
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.setMaxSize( 10 );
+    loggingRegistry.setPurgeTimeout( 30 );
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.reset();
+
+    try {
+      // Inject a hostile LoggingObjectInterface that throws on getLogChannelId() during the first purge cycle
+      CountDownLatch secondCycleCompleted = new CountDownLatch( 1 );
+      LoggingObjectInterface throwingObj = mock( LoggingObjectInterface.class );
+      when( throwingObj.getLogChannelId() )
+        .thenThrow( new IllegalStateException( "Simulated registry purge failure" ) )
+        .thenReturn( null );
+      loggingRegistry.enqueueForPurge( throwingObj );
+      populateLoggingRegistry( 15, loggingRegistry, true, false );
+
+      // Trailing sentinel in the queue: reached during removeIf only after throwingObj succeeds on cycle 2
+      LoggingObjectInterface sentinelObj = mock( LoggingObjectInterface.class );
+      when( sentinelObj.getLogChannelId() ).thenAnswer( inv -> {
+        secondCycleCompleted.countDown();
+        return null;
+      } );
+      loggingRegistry.enqueueForPurge( sentinelObj );
+
+      assertTrue( "Second purge cycle should run after first cycle exception",
+        secondCycleCompleted.await( 3, TimeUnit.SECONDS ) );
+      // Wait for synchronized purgeRegistry() on cycle 2 to complete by acquiring via invokePurge()
+      loggingRegistry.invokePurge();
+
+      assertThat( "ScheduledExecutorService should survive an exception and purge on subsequent cycle",
+        loggingRegistry.getRegistryMapSize(), lessThan( 10 ) );
+      assertTrue( "Purge timer should have completed subsequent cycle(s)",
+        loggingRegistry.getPurgeTimerCount() >= 1 );
+    } finally {
+      loggingRegistry.setPurgeTimeout( 60000 );
+      loggingRegistry.reset();
+    }
   }
 }

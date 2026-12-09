@@ -899,6 +899,14 @@ public class Const {
   public static final String KETTLE_CARTE_OBJECT_TIMEOUT_MINUTES = "KETTLE_CARTE_OBJECT_TIMEOUT_MINUTES";
 
   /**
+   * Comma-separated list of roles allowed to invoke {@code /kettle/purgeLogStore} in standalone Carte
+   * (default: {@code Administrator,Admin}). Set to {@code *} to disable role checks and allow any
+   * authenticated user. In non-Jetty deployments (such as Pentaho Server), access is governed by the host
+   * container's security configuration unless this property is explicitly set.
+   */
+  public static final String KETTLE_CARTE_PURGE_LOG_STORE_ROLES = "KETTLE_CARTE_PURGE_LOG_STORE_ROLES";
+
+  /**
    * System wide parameter: the maximum number of step performance snapshots to keep in memory. Set to 0 to keep all
    * snapshots indefinitely (default)
    */
