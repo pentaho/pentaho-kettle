@@ -56,6 +56,7 @@ public class PurgeLogStoreServletTest {
 
   @After
   public void tearDown() {
+    System.clearProperty( Const.KETTLE_CARTE_PURGE_LOG_STORE_ROLES );
     if ( KettleLogStore.isInitialized() ) {
       KettleLogStore.getAppender().clear();
     }
@@ -67,6 +68,7 @@ public class PurgeLogStoreServletTest {
     when( req.getParameter( "xml" ) ).thenReturn( xml );
     when( req.getParameter( "id" ) ).thenReturn( id );
     when( req.getParameter( "olderThanMinutes" ) ).thenReturn( olderThanMinutes );
+    when( req.isUserInRole( "Admin" ) ).thenReturn( true );
     return req;
   }
 
@@ -347,5 +349,82 @@ public class PurgeLogStoreServletTest {
     verify( respPost ).setStatus( HttpServletResponse.SC_OK );
     assertTrue( outPost.toString().contains( "<result>OK</result>" ) );
     assertTrue( KettleLogStore.getAppender().getBuffer( "ch-dispatch", false ).toString().isEmpty() );
+  }
+
+  @Test
+  public void testDefaultRoleCheckRejectsNonAdminAndAllowsAdministrator() throws Exception {
+    appendLine( "ch-auth", "protected line", System.currentTimeMillis() );
+
+    HttpServletRequest nonAdminReq = mock( HttpServletRequest.class );
+    when( nonAdminReq.getContextPath() ).thenReturn( PurgeLogStoreServlet.CONTEXT_PATH );
+    when( nonAdminReq.getParameter( "xml" ) ).thenReturn( "Y" );
+
+    StringWriter outDenied = new StringWriter();
+    HttpServletResponse respDenied = mock( HttpServletResponse.class );
+    when( respDenied.getWriter() ).thenReturn( new PrintWriter( outDenied ) );
+
+    servlet.doPost( nonAdminReq, respDenied );
+
+    verify( respDenied ).setStatus( HttpServletResponse.SC_FORBIDDEN );
+    assertTrue( outDenied.toString().contains( "<result>ERROR</result>" ) );
+    assertEquals( 1, KettleLogStore.getAppender().size() );
+
+    HttpServletRequest adminReq = mock( HttpServletRequest.class );
+    when( adminReq.getContextPath() ).thenReturn( PurgeLogStoreServlet.CONTEXT_PATH );
+    when( adminReq.getParameter( "xml" ) ).thenReturn( "Y" );
+    when( adminReq.isUserInRole( "Administrator" ) ).thenReturn( true );
+
+    StringWriter outAllowed = new StringWriter();
+    HttpServletResponse respAllowed = mock( HttpServletResponse.class );
+    when( respAllowed.getWriter() ).thenReturn( new PrintWriter( outAllowed ) );
+
+    servlet.doPost( adminReq, respAllowed );
+
+    verify( respAllowed ).setStatus( HttpServletResponse.SC_OK );
+    assertTrue( KettleLogStore.getAppender().getBuffer( "ch-auth", false ).toString().isEmpty() );
+  }
+
+  @Test
+  public void testConfigurableRolesWildcardAndFailClosedEmpty() throws Exception {
+    // Custom roles configured -> allows configured role, rejects default Admin
+    System.setProperty( Const.KETTLE_CARTE_PURGE_LOG_STORE_ROLES, "Ops, LogCleaner" );
+    appendLine( "ch-cfg", "line 1", System.currentTimeMillis() );
+
+    StringWriter outAdminDenied = new StringWriter();
+    HttpServletResponse respAdminDenied = mock( HttpServletResponse.class );
+    when( respAdminDenied.getWriter() ).thenReturn( new PrintWriter( outAdminDenied ) );
+    servlet.doPost( mockRequest( "Y", null, null ), respAdminDenied );
+    verify( respAdminDenied ).setStatus( HttpServletResponse.SC_FORBIDDEN );
+    assertEquals( 1, KettleLogStore.getAppender().size() );
+
+    HttpServletRequest customRoleReq = mock( HttpServletRequest.class );
+    when( customRoleReq.getContextPath() ).thenReturn( PurgeLogStoreServlet.CONTEXT_PATH );
+    when( customRoleReq.getParameter( "xml" ) ).thenReturn( "Y" );
+    when( customRoleReq.isUserInRole( "LogCleaner" ) ).thenReturn( true );
+    StringWriter outCustomOk = new StringWriter();
+    HttpServletResponse respCustomOk = mock( HttpServletResponse.class );
+    when( respCustomOk.getWriter() ).thenReturn( new PrintWriter( outCustomOk ) );
+    servlet.doPost( customRoleReq, respCustomOk );
+    verify( respCustomOk ).setStatus( HttpServletResponse.SC_OK );
+
+    // Wildcard "*" disables role check -> allows any authenticated user
+    System.setProperty( Const.KETTLE_CARTE_PURGE_LOG_STORE_ROLES, "*" );
+    appendLine( "ch-wild", "line 2", System.currentTimeMillis() );
+    HttpServletRequest anyUserReq = mock( HttpServletRequest.class );
+    when( anyUserReq.getContextPath() ).thenReturn( PurgeLogStoreServlet.CONTEXT_PATH );
+    when( anyUserReq.getParameter( "xml" ) ).thenReturn( "Y" );
+    StringWriter outWildOk = new StringWriter();
+    HttpServletResponse respWildOk = mock( HttpServletResponse.class );
+    when( respWildOk.getWriter() ).thenReturn( new PrintWriter( outWildOk ) );
+    servlet.doPost( anyUserReq, respWildOk );
+    verify( respWildOk ).setStatus( HttpServletResponse.SC_OK );
+
+    // Empty property fails closed -> 403 Forbidden
+    System.setProperty( Const.KETTLE_CARTE_PURGE_LOG_STORE_ROLES, "   " );
+    StringWriter outEmptyDenied = new StringWriter();
+    HttpServletResponse respEmptyDenied = mock( HttpServletResponse.class );
+    when( respEmptyDenied.getWriter() ).thenReturn( new PrintWriter( outEmptyDenied ) );
+    servlet.doPost( mockRequest( "Y", null, null ), respEmptyDenied );
+    verify( respEmptyDenied ).setStatus( HttpServletResponse.SC_FORBIDDEN );
   }
 }

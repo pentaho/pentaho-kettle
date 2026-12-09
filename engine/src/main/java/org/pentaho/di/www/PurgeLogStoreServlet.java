@@ -26,6 +26,7 @@ import org.pentaho.di.core.annotations.CarteServlet;
 import org.pentaho.di.core.logging.KettleLogStore;
 import org.pentaho.di.core.logging.LoggingBuffer;
 import org.pentaho.di.core.logging.LoggingRegistry;
+import org.pentaho.di.core.util.EnvUtil;
 import org.pentaho.di.core.util.Utils;
 import org.pentaho.di.core.xml.XMLHandler;
 import org.pentaho.di.i18n.BaseMessages;
@@ -37,6 +38,8 @@ public class PurgeLogStoreServlet extends BaseHttpServlet implements CartePlugin
   private static final long serialVersionUID = 7824619234871623481L;
 
   public static final String CONTEXT_PATH = "/kettle/purgeLogStore";
+  public static final String DEFAULT_ALLOWED_ROLES = "Administrator,Admin";
+  public static final String ALLOW_ANY_AUTHENTICATED_ROLE = "*";
   private static final String ERROR_UNEXPECTED = "PurgeLogStoreServlet.Error.Unexpected";
 
   public PurgeLogStoreServlet() {
@@ -98,6 +101,12 @@ public class PurgeLogStoreServlet extends BaseHttpServlet implements CartePlugin
       return;
     }
 
+    if ( !isAuthorized( request ) ) {
+      writeResponse( response, HttpServletResponse.SC_FORBIDDEN, WebResult.STRING_ERROR, useXML,
+        BaseMessages.getString( PKG, "PurgeLogStoreServlet.Error.Forbidden" ) );
+      return;
+    }
+
     String id = request.getParameter( "id" );
     String olderThanParam = request.getParameter( "olderThanMinutes" );
 
@@ -123,6 +132,31 @@ public class PurgeLogStoreServlet extends BaseHttpServlet implements CartePlugin
       writeResponse( response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, WebResult.STRING_ERROR, useXML,
         BaseMessages.getString( PKG, ERROR_UNEXPECTED ) );
     }
+  }
+
+  private boolean isAuthorized( HttpServletRequest request ) {
+    String configuredRoles = EnvUtil.getSystemProperty( Const.KETTLE_CARTE_PURGE_LOG_STORE_ROLES );
+    if ( configuredRoles == null ) {
+      if ( !isJettyMode() ) {
+        // Host servlet container (e.g. Pentaho Server Spring Security) enforces role authorization.
+        return true;
+      }
+      configuredRoles = DEFAULT_ALLOWED_ROLES;
+    }
+    String trimmed = configuredRoles.trim();
+    if ( ALLOW_ANY_AUTHENTICATED_ROLE.equals( trimmed ) ) {
+      return true;
+    }
+    if ( trimmed.isEmpty() ) {
+      return false;
+    }
+    for ( String role : trimmed.split( "," ) ) {
+      String candidate = role.trim();
+      if ( !candidate.isEmpty() && request.isUserInRole( candidate ) ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static boolean isSameOriginIfPresent( HttpServletRequest request ) {
