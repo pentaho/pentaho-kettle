@@ -47,7 +47,7 @@ import java.util.Map;
 public class PdiContentProvider implements IPdiContentProvider {
 
   // Input variable that the PDI Projects plugin reads to enter Project context.
-  private static final String PROJECT_DIRECTORY_VARIABLE = "projectDir";
+  private static final String PROJECT_DIR = "projectDir";
 
   private Log log = LogFactory.getLog( PdiContentProvider.class );
 
@@ -122,11 +122,6 @@ public class PdiContentProvider implements IPdiContentProvider {
   }
 
   @Override
-  public Map<String, String> getVariables( String kettleFilePath ) {
-    return getVariables( kettleFilePath, null );
-  }
-
-  @Override
   public Map<String, String> getVariables( String kettleFilePath, String projectDir ) {
     Map<String, String> userVariables = new HashMap<>();
 
@@ -151,11 +146,6 @@ public class PdiContentProvider implements IPdiContentProvider {
       filterInternalVariables( userVariables );
     }
     return userVariables;
-  }
-
-  @Override
-  public Map<String, String> getVariables( Object obj ) {
-    return getVariables( obj, null );
   }
 
   @Override
@@ -231,13 +221,13 @@ public class PdiContentProvider implements IPdiContentProvider {
   private VariableSpace createProjectVariableSpace( String projectDir ) {
     Variables parent = new Variables();
     if ( projectDir != null && !projectDir.isEmpty() ) {
-      parent.setVariable( PROJECT_DIRECTORY_VARIABLE, projectDir );
+      parent.setVariable( PROJECT_DIR, projectDir );
     }
     return parent;
   }
 
   private void filterInternalVariables( Map<String, String> variables ) {
-    variables.remove( PROJECT_DIRECTORY_VARIABLE );
+    variables.remove( PROJECT_DIR );
     /*Updating variables to remove based on the HideInternalVariable setting. If no other variables other than
     Internal variables, then it won't show the Internal variable screen.*/
     if ( ValueMetaString.convertStringToBoolean( System.getProperty( Const.HIDE_INTERNAL_VARIABLES,
