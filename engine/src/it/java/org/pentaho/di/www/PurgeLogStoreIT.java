@@ -30,6 +30,12 @@ import org.pentaho.di.core.logging.LogMessage;
 import org.pentaho.di.core.logging.LoggingObjectType;
 import org.pentaho.di.core.logging.LoggingRegistry;
 import org.pentaho.di.core.logging.SimpleLoggingObject;
+import org.pentaho.di.job.Job;
+import org.pentaho.di.job.JobConfiguration;
+import org.pentaho.di.job.JobExecutionConfiguration;
+import org.pentaho.di.job.JobMeta;
+import org.pentaho.di.job.entries.special.JobEntrySpecial;
+import org.pentaho.di.job.entry.JobEntryCopy;
 import org.pentaho.di.trans.Trans;
 import org.pentaho.di.trans.TransConfiguration;
 import org.pentaho.di.trans.TransExecutionConfiguration;
@@ -44,13 +50,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Date;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -86,6 +95,7 @@ public class PurgeLogStoreIT {
   private static Path tempPwdPath;
   private static WebServer webServer;
   private static TransformationMap transformationMap;
+  private static JobMap jobMap;
   private static SocketRepository socketRepository;
 
   @BeforeClass
@@ -109,7 +119,7 @@ public class PurgeLogStoreIT {
 
     transformationMap = new TransformationMap();
     transformationMap.setSlaveServerConfig( config );
-    JobMap jobMap = new JobMap();
+    jobMap = new JobMap();
     jobMap.setSlaveServerConfig( config );
     socketRepository = new SocketRepository( new LogChannel( "PurgeLogStoreIT" ) );
 
@@ -169,6 +179,11 @@ public class PurgeLogStoreIT {
     if ( transformationMap != null ) {
       for ( CarteObjectEntry entry : new ArrayList<>( transformationMap.getTransformationObjects() ) ) {
         transformationMap.removeTransformation( entry );
+      }
+    }
+    if ( jobMap != null ) {
+      for ( CarteObjectEntry entry : new ArrayList<>( jobMap.getJobObjects() ) ) {
+        jobMap.removeJob( entry );
       }
     }
   }
@@ -365,6 +380,86 @@ public class PurgeLogStoreIT {
     } finally {
       pollingActive.set( false );
       pool.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testCartePurgeTimerRemovesExpiredObjectsAndJobStatusWorksById() throws Exception {
+    Date twoMinutesAgo = Date.from( Instant.now().minus( Duration.ofMinutes( 2 ) ) );
+
+    TransMeta transMeta = new TransMeta();
+    transMeta.setName( "it-expired-trans" );
+    Trans trans = new Trans( transMeta ) {
+      @Override
+      public Date getLogDate() {
+        return twoMinutesAgo;
+      }
+    };
+    trans.execute( null );
+    trans.waitUntilFinished();
+    assertTrue( trans.isFinished() );
+    String transId = "it-expired-trans-id";
+    transformationMap.addTransformation(
+      transMeta.getName(), transId, trans, new TransConfiguration( transMeta, new TransExecutionConfiguration() ) );
+
+    JobMeta jobMeta = new JobMeta();
+    jobMeta.setName( "it-expired-job" );
+    JobEntrySpecial startEntry = new JobEntrySpecial( "Start", true, false );
+    JobEntryCopy startCopy = new JobEntryCopy( startEntry );
+    startCopy.setDrawn();
+    jobMeta.addJobEntry( startCopy );
+    Job job = new Job( null, jobMeta ) {
+      @Override
+      public Date getLogDate() {
+        return twoMinutesAgo;
+      }
+    };
+    String jobId = "it-expired-job-id";
+    job.setContainerObjectId( jobId );
+    job.start();
+    job.waitUntilFinished();
+    assertTrue( job.isFinished() );
+    jobMap.addJob( jobMeta.getName(), jobId, job, new JobConfiguration( jobMeta, new JobExecutionConfiguration() ) );
+
+    // Verify /kettle/jobStatus/ works with valid id and no name parameter, and /kettle/status/ lists both
+    HttpResponse jobStatusResp = sendRequest(
+      "GET", GetJobStatusServlet.CONTEXT_PATH, "xml=Y&id=" + jobId, CLUSTER_AUTH, null );
+    assertEquals( "Unexpected jobStatus response: " + jobStatusResp.body,
+      HttpServletResponse.SC_OK, jobStatusResp.status );
+    assertTrue( jobStatusResp.body.contains( "it-expired-job" ) );
+
+    HttpResponse beforePurge = sendRequest( "GET", GetStatusServlet.CONTEXT_PATH, QUERY_XML, CLUSTER_AUTH, null );
+    assertEquals( HttpServletResponse.SC_OK, beforePurge.status );
+    assertTrue( beforePurge.body.contains( "it-expired-trans" ) );
+    assertTrue( beforePurge.body.contains( "it-expired-job" ) );
+
+    SlaveServerConfig purgeConfig = new SlaveServerConfig();
+    purgeConfig.setObjectTimeoutMinutes( 1 );
+    ScheduledExecutorService purgeScheduler = CarteSingleton.installPurgeTimer(
+      purgeConfig, new LogChannel( "PurgeLogStoreIT" ), transformationMap, jobMap, 50L, 100L );
+    assertNotNull( purgeScheduler );
+    try {
+      CountDownLatch waitLatch = new CountDownLatch( 1 );
+      long deadline = System.currentTimeMillis() + 5_000L;
+      while ( System.currentTimeMillis() < deadline
+        && ( !transformationMap.getTransformationObjects().isEmpty() || !jobMap.getJobObjects().isEmpty() ) ) {
+        HttpResponse statusPoll = sendRequest( "GET", GetStatusServlet.CONTEXT_PATH, QUERY_XML, CLUSTER_AUTH, null );
+        assertEquals( HttpServletResponse.SC_OK, statusPoll.status );
+        if ( waitLatch.await( 100L, TimeUnit.MILLISECONDS ) ) {
+          break;
+        }
+      }
+      assertTrue( "Expired transformation should be purged by CartePurgeTimer",
+        transformationMap.getTransformationObjects().isEmpty() );
+      assertTrue( "Expired job should be purged by CartePurgeTimer",
+        jobMap.getJobObjects().isEmpty() );
+
+      HttpResponse afterPurge = sendRequest( "GET", GetStatusServlet.CONTEXT_PATH, QUERY_XML, CLUSTER_AUTH, null );
+      assertEquals( HttpServletResponse.SC_OK, afterPurge.status );
+      assertFalse( afterPurge.body.contains( "it-expired-trans" ) );
+      assertFalse( afterPurge.body.contains( "it-expired-job" ) );
+    } finally {
+      purgeScheduler.shutdownNow();
     }
   }
 
