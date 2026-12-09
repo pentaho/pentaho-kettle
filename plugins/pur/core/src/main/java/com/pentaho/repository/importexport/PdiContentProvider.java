@@ -46,6 +46,9 @@ import java.util.Map;
 
 public class PdiContentProvider implements IPdiContentProvider {
 
+  // Input variable that the PDI Projects plugin reads to enter Project context.
+  private static final String PROJECT_DIRECTORY_VARIABLE = "projectDir";
+
   private Log log = LogFactory.getLog( PdiContentProvider.class );
 
   IUnifiedRepository unifiedRepository = PentahoSystem.get( IUnifiedRepository.class, null );
@@ -123,6 +126,7 @@ public class PdiContentProvider implements IPdiContentProvider {
     return getVariables( kettleFilePath, null );
   }
 
+  @Override
   public Map<String, String> getVariables( String kettleFilePath, String projectDir ) {
     Map<String, String> userVariables = new HashMap<>();
 
@@ -154,6 +158,7 @@ public class PdiContentProvider implements IPdiContentProvider {
     return getVariables( obj, null );
   }
 
+  @Override
   public Map<String, String> getVariables( Object obj, String projectDir ) {
     Map<String, String> userVariables = new HashMap<>();
 
@@ -210,11 +215,6 @@ public class PdiContentProvider implements IPdiContentProvider {
   }
 
   private Map<String, String> extractVariablesFromStream( InputStream inputStream, String fileName,
-                                                          String extension, Repository repo ) throws KettleException {
-    return extractVariablesFromStream( inputStream, fileName, extension, repo, null );
-  }
-
-  private Map<String, String> extractVariablesFromStream( InputStream inputStream, String fileName,
                                                           String extension, Repository repo, String projectDir )
     throws KettleException {
     VariableSpace parent = createProjectVariableSpace( projectDir );
@@ -231,15 +231,13 @@ public class PdiContentProvider implements IPdiContentProvider {
   private VariableSpace createProjectVariableSpace( String projectDir ) {
     Variables parent = new Variables();
     if ( projectDir != null && !projectDir.isEmpty() ) {
-      parent.setVariable( "projectDir", projectDir );
-      parent.setVariable( "PROJECT_DIR", projectDir );
+      parent.setVariable( PROJECT_DIRECTORY_VARIABLE, projectDir );
     }
     return parent;
   }
 
   private void filterInternalVariables( Map<String, String> variables ) {
-    variables.remove( "projectDir" );
-    variables.remove( "PROJECT_DIR" );
+    variables.remove( PROJECT_DIRECTORY_VARIABLE );
     /*Updating variables to remove based on the HideInternalVariable setting. If no other variables other than
     Internal variables, then it won't show the Internal variable screen.*/
     if ( ValueMetaString.convertStringToBoolean( System.getProperty( Const.HIDE_INTERNAL_VARIABLES,
