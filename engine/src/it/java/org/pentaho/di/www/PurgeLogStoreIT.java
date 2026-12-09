@@ -63,6 +63,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -465,19 +466,27 @@ public class PurgeLogStoreIT {
 
   private static void runChurnWorker( int workerId, AtomicBoolean pollingActive, CountDownLatch churnStarted,
                                       AtomicInteger churnIterations ) {
+    final int poolSize = 4;
+    String[] names = new String[poolSize];
+    Trans[] transPool = new Trans[poolSize];
+    TransConfiguration[] configPool = new TransConfiguration[poolSize];
+    for ( int i = 0; i < poolSize; i++ ) {
+      names[i] = "it-churn-" + workerId + "-" + i;
+      TransMeta meta = new TransMeta();
+      meta.setName( names[i] );
+      transPool[i] = new Trans( meta );
+      configPool[i] = new TransConfiguration( meta, new TransExecutionConfiguration() );
+    }
+
     int seq = 0;
     List<CarteObjectEntry> liveBatch = new ArrayList<>();
     try {
       while ( pollingActive.get() ) {
-        String name = "it-churn-" + workerId + "-" + seq;
+        int slot = seq % poolSize;
         String id = "id-" + workerId + "-" + seq;
         seq++;
-        TransMeta meta = new TransMeta();
-        meta.setName( name );
-        Trans trans = new Trans( meta );
-        TransConfiguration transConfig = new TransConfiguration( meta, new TransExecutionConfiguration() );
-        transformationMap.addTransformation( name, id, trans, transConfig );
-        liveBatch.add( new CarteObjectEntry( name, id ) );
+        transformationMap.addTransformation( names[slot], id, transPool[slot], configPool[slot] );
+        liveBatch.add( new CarteObjectEntry( names[slot], id ) );
         if ( seq == 1 ) {
           churnStarted.countDown();
         }
@@ -487,10 +496,17 @@ public class PurgeLogStoreIT {
           transformationMap.removeTransformation( oldest );
         }
         churnIterations.incrementAndGet();
+        LockSupport.parkNanos( 100_000L );
       }
     } finally {
       for ( CarteObjectEntry remaining : liveBatch ) {
         transformationMap.removeTransformation( remaining );
+      }
+      for ( Trans trans : transPool ) {
+        String channelId = trans.getLogChannelId();
+        if ( channelId != null ) {
+          KettleLogStore.discardLines( channelId, false );
+        }
       }
     }
   }
