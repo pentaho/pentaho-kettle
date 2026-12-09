@@ -422,12 +422,22 @@ public class PurgeLogStoreIT {
     assertTrue( job.isFinished() );
     jobMap.addJob( jobMeta.getName(), jobId, job, new JobConfiguration( jobMeta, new JobExecutionConfiguration() ) );
 
-    // Verify /kettle/jobStatus/ works with valid id and no name parameter, and /kettle/status/ lists both
-    HttpResponse jobStatusResp = sendRequest(
+    // Verify /kettle/jobStatus/ works with id+name and with id-only, and /kettle/status/ lists both
+    HttpResponse jobStatusByNameResp = sendRequest(
+      "GET", GetJobStatusServlet.CONTEXT_PATH, "xml=Y&id=" + jobId + "&name=" + jobMeta.getName(), CLUSTER_AUTH, null );
+    assertEquals( "Unexpected jobStatus response: " + jobStatusByNameResp.body,
+      HttpServletResponse.SC_OK, jobStatusByNameResp.status );
+    SlaveServerJobStatus parsedByName = SlaveServerJobStatus.fromXML( jobStatusByNameResp.body );
+    assertEquals( jobMeta.getName(), parsedByName.getJobName() );
+    assertEquals( jobId, parsedByName.getId() );
+    assertTrue( parsedByName.isFinished() );
+
+    HttpResponse jobStatusByIdResp = sendRequest(
       "GET", GetJobStatusServlet.CONTEXT_PATH, "xml=Y&id=" + jobId, CLUSTER_AUTH, null );
-    assertEquals( "Unexpected jobStatus response: " + jobStatusResp.body,
-      HttpServletResponse.SC_OK, jobStatusResp.status );
-    assertTrue( jobStatusResp.body.contains( "it-expired-job" ) );
+    assertEquals( HttpServletResponse.SC_OK, jobStatusByIdResp.status );
+    SlaveServerJobStatus parsedById = SlaveServerJobStatus.fromXML( jobStatusByIdResp.body );
+    assertEquals( jobId, parsedById.getId() );
+    assertTrue( parsedById.isFinished() );
 
     HttpResponse beforePurge = sendRequest( "GET", GetStatusServlet.CONTEXT_PATH, QUERY_XML, CLUSTER_AUTH, null );
     assertEquals( HttpServletResponse.SC_OK, beforePurge.status );

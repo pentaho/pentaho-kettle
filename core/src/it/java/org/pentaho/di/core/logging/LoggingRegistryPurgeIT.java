@@ -62,18 +62,38 @@ public class LoggingRegistryPurgeIT {
     }
     assertTrue( "Registry should exceed maxSize before scheduled purge", registry.getRegistryMapSize() > 10 );
 
+    // Note: purgeRegistry() increments purgeTimerCount on purge and runPurgeCycle() increments it again,
+    // so a single first cycle reaches 2. Wait for > 2 (at least 2 scheduled cycles) and verify a second
+    // batch registered after the first purge is also purged.
     CountDownLatch waitLatch = new CountDownLatch( 1 );
     long deadline = System.currentTimeMillis() + 5_000L;
-    while ( System.currentTimeMillis() < deadline
-      && ( registry.getPurgeTimerCount() < 2 || registry.getRegistryMapSize() > 10 ) ) {
+    while ( System.currentTimeMillis() < deadline && registry.getRegistryMapSize() > 10 ) {
+      if ( waitLatch.await( 100L, TimeUnit.MILLISECONDS ) ) {
+        break;
+      }
+    }
+    assertTrue( "First purge cycle should trim registry size to maxSize (10)",
+      registry.getRegistryMapSize() <= 10 );
+
+    int countAfterFirstPurge = registry.getPurgeTimerCount();
+    for ( int i = 0; i < 15; i++ ) {
+      registry.registerLoggingSource( new SimpleLoggingObject( "it-reg-obj-batch2-" + i, LoggingObjectType.TRANS, null ) );
+    }
+    assertTrue( "Second batch should exceed maxSize before next scheduled purge",
+      registry.getRegistryMapSize() > 10 );
+
+    long secondDeadline = System.currentTimeMillis() + 5_000L;
+    while ( System.currentTimeMillis() < secondDeadline
+      && ( registry.getPurgeTimerCount() <= Math.max( 2, countAfterFirstPurge )
+        || registry.getRegistryMapSize() > 10 ) ) {
       if ( waitLatch.await( 100L, TimeUnit.MILLISECONDS ) ) {
         break;
       }
     }
 
-    assertTrue( "Scheduled purge timer should run at least 2 cycles within 5s at 200ms timeout",
-      registry.getPurgeTimerCount() >= 2 );
-    assertTrue( "Registry size should be purged down to configured maxSize (10)",
+    assertTrue( "Scheduled purge timer should complete a subsequent cycle (> 2) within 5s at 200ms timeout",
+      registry.getPurgeTimerCount() > Math.max( 2, countAfterFirstPurge ) );
+    assertTrue( "Registry size should be purged down to configured maxSize (10) on subsequent cycle",
       registry.getRegistryMapSize() <= 10 );
   }
 
