@@ -30,14 +30,25 @@ import org.pentaho.di.trans.steps.mock.StepMockHelper;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintWriter;
 import java.io.Writer;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+
+import javax.xml.namespace.QName;
+import javax.xml.stream.XMLEventFactory;
+import javax.xml.stream.XMLEventReader;
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.events.XMLEvent;
 
 import static org.junit.Assert.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -244,7 +255,108 @@ public class XMLInputStreamTest {
     assertEquals( "other data", rl.getWritten().get( 3 )[3] );
   }
 
+  @Test
+  public void testLongElementValueIsNotSplitAcrossRows() throws IOException, KettleException {
+    String value = "Rates Swap Cross_Currency_Basis ".repeat( 1000 )
+        + "Rates Swap Cross_Currency_Basis";
+    xmlInputStreamMeta.setFilename( createTestFile( "<FullNm>" + value + "</FullNm>" ) );
+
+    doTest();
+
+    assertCharacterValueRows( value );
+  }
+
+  @Test
+  public void testElementWithEntityReferenceIsNotSplitAcrossRows() throws IOException, KettleException {
+    xmlInputStreamMeta.setFilename( createTestFile( "<FullNm>Rates &amp; Swap</FullNm>" ) );
+
+    doTest();
+
+    assertCharacterValueRows( "Rates & Swap" );
+  }
+
+  @Test
+  public void testConsecutiveCharacterEventsAreCoalescedWithTrim() throws Exception {
+    XMLEventFactory eventFactory = XMLEventFactory.newDefaultFactory();
+    XMLEvent startRoot = eventFactory.createStartElement( new QName( "root" ), null, null );
+    XMLEvent startFullName = eventFactory.createStartElement( new QName( "FullNm" ), null, null );
+    XMLEvent endFullName = eventFactory.createEndElement( new QName( "FullNm" ), null );
+    XMLEvent endRoot = eventFactory.createEndElement( new QName( "root" ), null );
+    List<XMLEvent> events = Arrays.asList(
+        startRoot,
+        startFullName,
+        eventFactory.createCharacters(
+            "Rates Swap Cross_Currency_Basis 6 MNTH EURUSD EUR-EuroSTR-OIS Compou" ),
+        eventFactory.createCharacters( "nd 1 DAYS USD-SOFR-OIS Compound 1 DAYS 20261114" ),
+        endFullName,
+        startFullName,
+        eventFactory.createCharacters( "hello " ),
+        eventFactory.createCharacters( "world" ),
+        endFullName,
+        endRoot );
+    XMLEventReader eventReader = createEventReader( events );
+    XMLInputFactory inputFactory = mock( XMLInputFactory.class );
+    when( inputFactory.createXMLEventReader( any( InputStream.class ), any() ) ).thenReturn( eventReader );
+
+    xmlInputStreamMeta.setFilename( createTestFile( "<root/>" ) );
+    xmlInputStreamMeta.setEnableTrim( true );
+
+    doTest( inputFactory );
+
+    assertCharacterValueRows(
+        "Rates Swap Cross_Currency_Basis 6 MNTH EURUSD EUR-EuroSTR-OIS Compound 1 DAYS USD-SOFR-OIS "
+            + "Compound 1 DAYS 20261114",
+        "hello world" );
+  }
+
+  @Test
+  public void testCharacterEventsAreNotCoalescedWhenValueFieldIsDisabled() throws Exception {
+    XMLEventFactory eventFactory = XMLEventFactory.newDefaultFactory();
+    List<XMLEvent> events = Arrays.asList(
+        eventFactory.createStartElement( new QName( "FullNm" ), null, null ),
+        eventFactory.createCharacters( "hello " ),
+        eventFactory.createCharacters( "world" ),
+        eventFactory.createEndElement( new QName( "FullNm" ), null ) );
+    XMLEventReader eventReader = createEventReader( events );
+    XMLInputFactory inputFactory = mock( XMLInputFactory.class );
+    when( inputFactory.createXMLEventReader( any( InputStream.class ), any() ) ).thenReturn( eventReader );
+
+    xmlInputStreamMeta.setIncludeXmlDataValueField( false );
+    xmlInputStreamMeta.setFilename( createTestFile( "<root/>" ) );
+
+    doTest( inputFactory );
+
+    verify( eventReader, never() ).peek();
+  }
+
+  private void assertCharacterValueRows( String... expectedValues ) {
+    List<Object[]> characterRows = new ArrayList<>();
+    for ( Object[] row : rl.getWritten() ) {
+      if ( "CHARACTERS".equals( row[typeDescriptionPos] ) && "FullNm".equals( row[dataNamePos] ) ) {
+        characterRows.add( row );
+      }
+    }
+
+    assertEquals( expectedValues.length, characterRows.size() );
+    for ( int index = 0; index < expectedValues.length; index++ ) {
+      assertEquals( expectedValues[index], characterRows.get( index )[dataValue] );
+    }
+  }
+
+  private XMLEventReader createEventReader( List<XMLEvent> events ) throws Exception {
+    XMLEventReader eventReader = mock( XMLEventReader.class );
+    int[] eventIndex = { 0 };
+    when( eventReader.hasNext() ).thenAnswer( invocation -> eventIndex[0] < events.size() );
+    when( eventReader.peek() ).thenAnswer( invocation -> events.get( eventIndex[0] ) );
+    when( eventReader.nextEvent() ).thenAnswer( invocation -> events.get( eventIndex[0]++ ) );
+    return eventReader;
+  }
+
   private void doTest() throws IOException, KettleException {
+    doTest( null );
+  }
+
+  private void doTest( XMLInputFactory inputFactory ) throws KettleException {
     XMLInputStream xmlInputStream =
         new XMLInputStream( stepMockHelper.stepMeta, stepMockHelper.stepDataInterface, 0, stepMockHelper.transMeta,
             stepMockHelper.trans );
@@ -252,6 +364,9 @@ public class XMLInputStreamTest {
     RowMetaInterface inputRowMeta = new RowMeta(  );
     xmlInputStream.setInputRowMeta( inputRowMeta );
     xmlInputStream.init( xmlInputStreamMeta, xmlInputStreamData );
+    if ( inputFactory != null ) {
+      xmlInputStreamData.staxInstance = inputFactory;
+    }
     xmlInputStream.addRowListener( rl );
     boolean haveRowsToRead;
     do {

@@ -25,6 +25,7 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.events.Attribute;
+import javax.xml.stream.events.Characters;
 import javax.xml.stream.events.EndElement;
 import javax.xml.stream.events.Namespace;
 import javax.xml.stream.events.XMLEvent;
@@ -57,6 +58,8 @@ import org.pentaho.di.trans.step.StepMetaInterface;
 // TODO black box testing
 public class XMLInputStream extends BaseStep implements StepInterface {
   private static Class<?> PKG = XMLInputStream.class; // for i18n purposes, needed by Translator2!!
+
+  private static final String REPORT_CDATA_EVENT = "http://java.sun.com/xml/stream/properties/report-cdata-event";
 
   private static int PARENT_ID_ALLOCATE_SIZE = 1000; // max. number of nested elements, we may let the user configure
                                                      // this
@@ -415,8 +418,8 @@ public class XMLInputStream extends BaseStep implements StepInterface {
         if ( data.pos_xml_data_name >= 0 ) {
           outputRowData[data.pos_xml_data_name] = data.elementName[data.elementLevel];
         }
-        String xml_data_value = e.asCharacters().getData();
         if ( data.pos_xml_data_value >= 0 ) {
+          String xml_data_value = readCoalescedCharacters( e );
           if ( meta.isEnableTrim() ) {
             // optional trim is also eliminating white spaces, tab, cr, lf
             xml_data_value = Const.trim( xml_data_value );
@@ -458,6 +461,30 @@ public class XMLInputStream extends BaseStep implements StepInterface {
     }
 
     return outputRowData;
+  }
+
+  private String readCoalescedCharacters( XMLEvent firstEvent ) throws KettleException {
+    Characters firstCharacters = firstEvent.asCharacters();
+    StringBuilder value = new StringBuilder( firstCharacters.getData() );
+    int eventType = firstEvent.getEventType();
+    boolean isCData = firstCharacters.isCData();
+    try {
+      while ( data.xmlEventReader.hasNext() ) {
+        XMLEvent nextEvent = data.xmlEventReader.peek();
+        if ( nextEvent == null || nextEvent.getEventType() != eventType || !nextEvent.isCharacters() ) {
+          break;
+        }
+        Characters nextCharacters = nextEvent.asCharacters();
+        if ( nextCharacters.isCData() != isCData ) {
+          break;
+        }
+        data.xmlEventReader.nextEvent();
+        value.append( nextCharacters.getData() );
+      }
+    } catch ( XMLStreamException ex ) {
+      throw new KettleException( ex );
+    }
+    return value.toString();
   }
 
   private void parseEndElement( Object[] outputRowData, EndElement el ) {
@@ -606,6 +633,9 @@ public class XMLInputStream extends BaseStep implements StepInterface {
     if ( super.init( smi, sdi ) ) {
       data.staxInstance = XMLInputFactory.newInstance(); // could select the parser later on
       data.staxInstance.setProperty( "javax.xml.stream.isCoalescing", false );
+      if ( data.staxInstance.isPropertySupported( REPORT_CDATA_EVENT ) ) {
+        data.staxInstance.setProperty( REPORT_CDATA_EVENT, true );
+      }
       data.filenr = 0;
       if ( getTransMeta().findNrPrevSteps( getStepMeta() ) == 0 && !meta.sourceFromInput ) {
         String filename = environmentSubstitute( meta.getFilename() );
