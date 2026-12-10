@@ -155,13 +155,13 @@ public class LogChannel implements LogChannelInterface {
 
     callBeforeLog();
 
-    if ( !ancestorChannelIds.isEmpty() ) {
-      LoggingRegistry.getInstance().ensureAncestry( logChannelId, ancestorChannelIds );
-    }
-
     KettleLoggingEvent loggingEvent = new KettleLoggingEvent( logMessage, System.currentTimeMillis(),
       logMessage.getLevel() );
     KettleLogStore.getAppender().addLogggingEvent( loggingEvent );
+
+    if ( !ancestorChannelIds.isEmpty() ) {
+      LoggingRegistry.getInstance().ensureAncestry( logChannelId, ancestorChannelIds );
+    }
 
     if ( this.fileWriter == null ) {
       this.fileWriter = LoggingRegistry.getInstance().getLogChannelFileWriterBuffer( logChannelId );
