@@ -18,7 +18,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.apache.commons.vfs2.FileObject;
-import org.apache.commons.vfs2.FileSystemException;
 import org.pentaho.di.core.Const;
 import org.pentaho.di.core.exception.KettleException;
 import org.pentaho.di.core.parameters.DuplicateParamException;
@@ -49,7 +48,7 @@ public class PdiContentProvider implements IPdiContentProvider {
   // Input variable that the PDI Projects plugin reads to enter Project context.
   private static final String PROJECT_DIR = "projectDir";
 
-  private Log log = LogFactory.getLog( PdiContentProvider.class );
+  private final Log log = LogFactory.getLog( PdiContentProvider.class );
 
   IUnifiedRepository unifiedRepository = PentahoSystem.get( IUnifiedRepository.class, null );
 
