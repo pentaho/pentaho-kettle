@@ -398,6 +398,44 @@ public class LoggingRegistry {
   }
 
   /**
+   * Restores missing parent-child links in {@code childrenMap} for a channel that was purged from
+   * {@code map} while its {@link LogChannel} remained alive and later emitted a new log event.
+   *
+   * @param childChannelId     the channel emitting the event
+   * @param ancestorChannelIds ordered ancestor IDs from immediate parent up to root
+   */
+  void ensureAncestry( String childChannelId, List<String> ancestorChannelIds ) {
+    if ( this.map.containsKey( childChannelId ) ) {
+      return;
+    }
+    synchronized ( this.syncObject ) {
+      int highestLiveIndex = findHighestLiveAncestorIndex( ancestorChannelIds );
+      if ( highestLiveIndex < 0 ) {
+        return;
+      }
+      String currentChild = childChannelId;
+      for ( int i = 0; i <= highestLiveIndex; i++ ) {
+        String parentId = ancestorChannelIds.get( i );
+        List<String> parentChildren = this.childrenMap.computeIfAbsent( parentId, k -> new ArrayList<>() );
+        if ( !parentChildren.contains( currentChild ) ) {
+          parentChildren.add( currentChild );
+        }
+        currentChild = parentId;
+      }
+    }
+  }
+
+  private int findHighestLiveAncestorIndex( List<String> ancestorChannelIds ) {
+    for ( int i = ancestorChannelIds.size() - 1; i >= 0; i-- ) {
+      String ancestorId = ancestorChannelIds.get( i );
+      if ( this.map.containsKey( ancestorId ) || this.childrenMap.containsKey( ancestorId ) ) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /**
    * Registers a LogChannelFileWriterBuffer with the registry. Existing Buffer must have a logChannelID set.
    * @param fileWriterBuffer  Object to register.
    */

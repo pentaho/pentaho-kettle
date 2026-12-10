@@ -14,9 +14,14 @@
 
 package org.pentaho.di.core.logging;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Queue;
 import java.util.Map;
+import java.util.Set;
 
 import com.google.common.annotations.VisibleForTesting;
 import org.pentaho.di.core.Const;
@@ -40,6 +45,8 @@ public class LogChannel implements LogChannelInterface {
 
   private final String logChannelId;
 
+  private final List<String> ancestorChannelIds;
+
   private LogLevel logLevel;
 
   private String containerObjectId;
@@ -61,6 +68,7 @@ public class LogChannel implements LogChannelInterface {
   public LogChannel( Object subject ) {
     logLevel = DefaultLogLevel.getLogLevel();
     logChannelId = LoggingRegistry.getInstance().registerLoggingSource( subject );
+    ancestorChannelIds = collectAncestorChannelIds( logChannelId );
   }
 
   public LogChannel( Object subject, boolean gatheringMetrics ) {
@@ -72,6 +80,7 @@ public class LogChannel implements LogChannelInterface {
     logLevel = DefaultLogLevel.getLogLevel();
     this.gatheringMetrics = gatheringMetrics;
     logChannelId = LoggingRegistry.getInstance().registerLoggingSource( subject, isPurgeable );
+    ancestorChannelIds = collectAncestorChannelIds( logChannelId );
   }
 
   public LogChannel( Object subject, LoggingObjectInterface parentObject ) {
@@ -83,6 +92,7 @@ public class LogChannel implements LogChannelInterface {
       this.containerObjectId = null;
     }
     logChannelId = LoggingRegistry.getInstance().registerLoggingSource( subject );
+    ancestorChannelIds = collectAncestorChannelIds( logChannelId );
     // Verify is parentObject has hooks defined
     if ( parentObject != null ) {
       this.setHooks( parentObject );
@@ -102,6 +112,26 @@ public class LogChannel implements LogChannelInterface {
   @Override
   public String getLogChannelId() {
     return logChannelId;
+  }
+
+  private static List<String> collectAncestorChannelIds( String channelId ) {
+    LoggingObjectInterface current = LoggingRegistry.getInstance().getLoggingObject( channelId );
+    if ( current == null || current.getParent() == null ) {
+      return Collections.emptyList();
+    }
+    List<String> ancestors = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    seen.add( channelId );
+    LoggingObjectInterface parent = current.getParent();
+    while ( parent != null ) {
+      String parentId = parent.getLogChannelId();
+      if ( parentId == null || !seen.add( parentId ) ) {
+        break;
+      }
+      ancestors.add( parentId );
+      parent = parent.getParent();
+    }
+    return ancestors;
   }
 
   public void println( LogMessageInterface logMessage, LogLevel channelLogLevel ) {
@@ -124,6 +154,10 @@ public class LogChannel implements LogChannelInterface {
     }
 
     callBeforeLog();
+
+    if ( !ancestorChannelIds.isEmpty() ) {
+      LoggingRegistry.getInstance().ensureAncestry( logChannelId, ancestorChannelIds );
+    }
 
     KettleLoggingEvent loggingEvent = new KettleLoggingEvent( logMessage, System.currentTimeMillis(),
       logMessage.getLevel() );
