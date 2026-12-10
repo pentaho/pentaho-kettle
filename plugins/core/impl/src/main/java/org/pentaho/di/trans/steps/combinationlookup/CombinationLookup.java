@@ -763,7 +763,7 @@ public class CombinationLookup extends BaseDatabaseStep implements StepInterface
         // Assumes the technical key is at position 0 !!
         System.arraycopy( cacheRow, 1, hashRow, 0, hashRow.length );
         // Potential Cache Overflow is ahndled inside
-        addToCache( hashRowMeta, hashRow, (Long) cacheRow[ 0 ] );
+        addToCache( hashRowMeta, hashRow, data.db.getReturnRowMeta().getInteger( cacheRow, 0 ) );
         incrementLinesInput();
       }
 
