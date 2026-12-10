@@ -340,12 +340,17 @@ public class LoggingRegistry {
   }
 
   /**
-   * Cleans up internal map of children that do not have parent in the main registry map.
+   * Cleans up internal map of children that do not have parent in the main registry map,
+   * and prunes purged child IDs from surviving parents' lists.
    */
   public void removeOrphans() {
-    // Remove all orphaned children
+    // Remove all orphaned parents and purged child references
     synchronized ( this.syncObject ) {
       this.childrenMap.keySet().retainAll( this.map.keySet() );
+      this.childrenMap.values().removeIf( children -> {
+        children.removeIf( childId -> !this.map.containsKey( childId ) );
+        return children.isEmpty();
+      } );
     }
   }
 
@@ -491,7 +496,8 @@ public class LoggingRegistry {
 
         // The goal is to drop the size to 90% of the maximum configured or, if higher, 110% of the currently
         // "active" channels (the extra 10% is to not completely eradicate all other objects)
-        int cutCount = (int) ( map.size() - Math.max( 0.9 * maxSize, 1.1 * channelsNotToRemove.size() ) );
+        long targetSize = Math.max( Math.round( 0.9 * maxSize ), Math.round( 1.1 * channelsNotToRemove.size() ) );
+        int cutCount = (int) ( map.size() - targetSize );
 
         if ( cutCount <= 0 ) {
           // No point to attempt purge channels as there are more "active" channels that can be safely removed.
@@ -503,17 +509,13 @@ public class LoggingRegistry {
           int limitCounter = 0; // prevent locking loops
           int cutCounter = 0;
 
-          // Avoid attempting to remove channels that can not be removed.
-          cutCount -= channelsNotToRemove.size();
-
           // Attempt to purge LogChannels based on CutCount. Limit Size prevents looping longer than the size of the queue.
-          do {
+          while ( !registerPurgeQueue.isEmpty() && cutCounter < cutCount && limitCounter < limitSize ) {
             if ( purgeObject( channelsNotToRemove ) ) {
               cutCounter++;
             }
             limitCounter++;
-
-          } while ( !registerPurgeQueue.isEmpty() && cutCounter < cutCount && limitCounter < limitSize );
+          }
 
           logDebug( String.format( "LoggingRegistry Stats:%n   MapSize= %d | PurgeQueueSize= %d | CutCounter= %d | limitCounter= %d",
             map.size(), registerPurgeQueue.size(), cutCounter, limitCounter ) );
