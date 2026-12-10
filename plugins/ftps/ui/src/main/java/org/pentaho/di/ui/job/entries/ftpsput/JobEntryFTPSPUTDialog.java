@@ -66,7 +66,7 @@ import org.pentaho.di.ui.trans.step.BaseStepDialog;
  * @since 10-03-2010
  */
 @PluginDialog( id = "FTPS_PUT", image = "PFTPS.svg", pluginType = PluginDialog.PluginType.JOBENTRY,
-        documentationUrl = "http://wiki.pentaho.com/display/EAI/Put+a+file+with+FTPS" )
+        documentationUrl = "http://wiki.pentaho.com/display/EAI/Upload+files+to+FTPS" )
 public class JobEntryFTPSPUTDialog extends JobEntryDialog implements JobEntryDialogInterface {
   private static Class<?> PKG = JobEntryFTPSPUT.class; // for i18n purposes, needed by Translator2!!
 

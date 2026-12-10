@@ -54,7 +54,7 @@ import org.pentaho.di.ui.core.widget.TextVar;
 import org.pentaho.di.ui.trans.step.BaseStepDialog;
 
 @PluginDialog( id = "ColumnExists", image = "CEX.svg", pluginType = PluginDialog.PluginType.STEP,
-    documentationUrl = "https://wiki.pentaho.com/display/EAI/Check+if+a+column+exists" )
+    documentationUrl = "http://wiki.pentaho.com/display/EAI/Check+if+a+column+exists" )
 public class ColumnExistsDialog extends BaseStepDialog implements StepDialogInterface {
   private static Class<?> PKG = ColumnExistsDialog.class; // for i18n purposes, needed by Translator2!!
 
