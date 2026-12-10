@@ -341,17 +341,60 @@ public class LoggingRegistry {
 
   /**
    * Cleans up internal map of children that do not have parent in the main registry map,
-   * and prunes purged child IDs from surviving parents' lists.
+   * and prunes purged child IDs from surviving parents' lists while preserving any ancestry
+   * still needed by events in {@link LoggingBuffer}.
    */
   public void removeOrphans() {
-    // Remove all orphaned parents and purged child references
+    // Remove orphaned parents and purged child references once no buffered events depend on them
     synchronized ( this.syncObject ) {
-      this.childrenMap.keySet().retainAll( this.map.keySet() );
+      Set<String> retainedIds = collectRetainedChannelIds();
+      this.childrenMap.keySet().retainAll( retainedIds );
       this.childrenMap.values().removeIf( children -> {
-        children.removeIf( childId -> !this.map.containsKey( childId ) );
+        children.removeIf( childId -> !retainedIds.contains( childId ) );
         return children.isEmpty();
       } );
     }
+  }
+
+  private Set<String> collectRetainedChannelIds() {
+    Set<String> retained = new HashSet<>( this.map.keySet() );
+    Set<String> bufferedChannelIds = getBufferedChannelIds();
+    if ( bufferedChannelIds.isEmpty() ) {
+      return retained;
+    }
+
+    retained.addAll( bufferedChannelIds );
+    boolean added;
+    do {
+      added = false;
+      for ( Map.Entry<String, List<String>> entry : this.childrenMap.entrySet() ) {
+        if ( !retained.contains( entry.getKey() ) && containsAny( entry.getValue(), retained ) ) {
+          retained.add( entry.getKey() );
+          added = true;
+        }
+      }
+    } while ( added );
+    return retained;
+  }
+
+  private boolean containsAny( List<String> children, Set<String> retained ) {
+    for ( String childId : children ) {
+      if ( retained.contains( childId ) ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private Set<String> getBufferedChannelIds() {
+    try {
+      if ( KettleLogStore.isInitialized() && KettleLogStore.getAppender() != null ) {
+        return KettleLogStore.getAppender().getBufferedChannelIds();
+      }
+    } catch ( Exception ignored ) {
+      // Ignore if LogStore is not ready
+    }
+    return Collections.emptySet();
   }
 
   /**
