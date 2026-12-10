@@ -53,7 +53,8 @@ import org.pentaho.di.ui.core.widget.ColumnInfo;
 import org.pentaho.di.ui.core.widget.StyledTextComp;
 import org.pentaho.di.ui.trans.step.BaseStepDialog;
 
-@PluginDialog( id = "JavaFilter", image = "JF.svg", pluginType = PluginDialog.PluginType.STEP )
+@PluginDialog( id = "JavaFilter", image = "JF.svg", pluginType = PluginDialog.PluginType.STEP,
+    documentationUrl = "pdi-transformation-steps-reference-overview/java-filter-pdi-step" )
 public class JavaFilterDialog extends BaseStepDialog implements StepDialogInterface {
   private static Class<?> PKG = JavaFilterMeta.class; // for i18n purposes, needed by Translator2!!
 

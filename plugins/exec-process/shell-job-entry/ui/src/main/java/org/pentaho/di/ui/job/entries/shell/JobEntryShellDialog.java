@@ -68,7 +68,8 @@ import org.pentaho.di.ui.trans.step.BaseStepDialog;
  * @since 19-06-2003
  *
  */
-@PluginDialog( id = "SHELL", image = "SHELL.svg", pluginType = PluginDialog.PluginType.JOBENTRY )
+@PluginDialog( id = "SHELL", image = "SHELL.svg", pluginType = PluginDialog.PluginType.JOBENTRY,
+    documentationUrl = "http://wiki.pentaho.com/display/EAI/Shell" )
 public class JobEntryShellDialog extends JobEntryDialog implements JobEntryDialogInterface {
   private static Class<?> PKG = JobEntryShell.class; // for i18n purposes, needed by Translator2!!
 

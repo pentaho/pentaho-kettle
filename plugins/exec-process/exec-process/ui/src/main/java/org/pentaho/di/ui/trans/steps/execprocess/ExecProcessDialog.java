@@ -56,7 +56,8 @@ import org.pentaho.di.ui.core.widget.LabelTextVar;
 import org.pentaho.di.ui.core.widget.TableView;
 import org.pentaho.di.ui.trans.step.BaseStepDialog;
 
-@PluginDialog( id = "ExecProcess", image = "EXECUTE.svg", pluginType = PluginDialog.PluginType.STEP )
+@PluginDialog( id = "ExecProcess", image = "EXECUTE.svg", pluginType = PluginDialog.PluginType.STEP,
+    documentationUrl = "http://wiki.pentaho.com/display/EAI/Execute+a+process" )
 public class ExecProcessDialog extends BaseStepDialog implements StepDialogInterface {
   private static Class<?> PKG = ExecProcessMeta.class; // for i18n purposes, needed by Translator2!!
 
