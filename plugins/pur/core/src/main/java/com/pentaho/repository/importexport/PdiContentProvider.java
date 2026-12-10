@@ -122,6 +122,11 @@ public class PdiContentProvider implements IPdiContentProvider {
   }
 
   @Override
+  public Map<String, String> getVariables( String kettleFilePath ) {
+    return getVariables( kettleFilePath, null );
+  }
+
+  // No @Override: platform builds without the Project-aware interface method do not declare it.
   public Map<String, String> getVariables( String kettleFilePath, String projectDir ) {
     Map<String, String> userVariables = new HashMap<>();
 
@@ -149,6 +154,10 @@ public class PdiContentProvider implements IPdiContentProvider {
   }
 
   @Override
+  public Map<String, String> getVariables( Object obj ) {
+    return getVariables( obj, null );
+  }
+
   public Map<String, String> getVariables( Object obj, String projectDir ) {
     Map<String, String> userVariables = new HashMap<>();
 
@@ -220,7 +229,7 @@ public class PdiContentProvider implements IPdiContentProvider {
 
   private VariableSpace createProjectVariableSpace( String projectDir ) {
     Variables parent = new Variables();
-    if ( projectDir != null && !projectDir.isEmpty() ) {
+    if ( StringUtils.isNotEmpty( projectDir ) ) {
       parent.setVariable( PROJECT_DIR, projectDir );
     }
     return parent;

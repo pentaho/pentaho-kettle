@@ -71,7 +71,7 @@ public class PdiContentProviderProjectTest {
   @Test
   public void getVariablesWithoutProjectLoadsMetadataOutsideProjectContext() {
     try ( MockedConstruction<TransMeta> ignored = mockTransMetaConstruction() ) {
-      new PdiContentProvider().getVariables( (Object) transformation, null );
+      new PdiContentProvider().getVariables( (Object) transformation );
     }
 
     assertEquals( 1, metadataParents.size() );
