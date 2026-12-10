@@ -356,6 +356,11 @@ public class LoggingRegistry {
     }
   }
 
+  /**
+   * Collects channel IDs that must remain in {@code childrenMap} because they are in {@code map} or
+   * are ancestors of events currently present in {@link LoggingBuffer}.
+   * Must be called while holding {@code this.syncObject}.
+   */
   private Set<String> collectRetainedChannelIds() {
     Set<String> retained = new HashSet<>( this.map.keySet() );
     Set<String> bufferedChannelIds = getBufferedChannelIds();
@@ -377,7 +382,7 @@ public class LoggingRegistry {
     return retained;
   }
 
-  private boolean containsAny( List<String> children, Set<String> retained ) {
+  private static boolean containsAny( List<String> children, Set<String> retained ) {
     for ( String childId : children ) {
       if ( retained.contains( childId ) ) {
         return true;
@@ -400,6 +405,7 @@ public class LoggingRegistry {
   /**
    * Restores missing parent-child links in {@code childrenMap} for a channel that was purged from
    * {@code map} while its {@link LogChannel} remained alive and later emitted a new log event.
+   * Package-private for same-package invocation by {@link LogChannel}.
    *
    * @param childChannelId     the channel emitting the event
    * @param ancestorChannelIds ordered ancestor IDs from immediate parent up to root
@@ -425,6 +431,10 @@ public class LoggingRegistry {
     }
   }
 
+  /**
+   * Finds the highest index in {@code ancestorChannelIds} still tracked in {@code map} or {@code childrenMap}.
+   * Must be called while holding {@code this.syncObject}.
+   */
   private int findHighestLiveAncestorIndex( List<String> ancestorChannelIds ) {
     for ( int i = ancestorChannelIds.size() - 1; i >= 0; i-- ) {
       String ancestorId = ancestorChannelIds.get( i );
