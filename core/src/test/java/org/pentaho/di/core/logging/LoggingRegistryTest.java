@@ -31,6 +31,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.Matchers.lessThan;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -427,6 +428,105 @@ public class LoggingRegistryTest {
     } finally {
       loggingRegistry.setPurgeTimeout( 60000 );
       loggingRegistry.reset();
+    }
+  }
+
+  @Test
+  public void testPurgeDoesNotDoubleSubtractActiveChannelsBelowMaxSize() {
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 100 );
+    loggingRegistry.reset();
+
+    // 20 active buffered channels + 85 removable channels = 105 (> maxSize 100).
+    // Target is max(0.9 * 100, 1.1 * 20) = 90 -> should purge 15 removable entries.
+    populateLoggingRegistry( 20, loggingRegistry, true, true );
+    populateLoggingRegistry( 85, loggingRegistry, true, false );
+
+    loggingRegistry.invokePurge();
+
+    assertEquals( "Active buffered channels must remain protected",
+      20, loggingRegistry.getLogChannelFileWriterBufferIds().size() );
+    assertThat( "Registry map should drop to <= 90% of maxSize instead of stalling on double-subtracted cutCount",
+      loggingRegistry.getRegistryMapSize(), lessThanOrEqualTo( 90 ) );
+    assertTrue( "Expected at least 15 removable entries purged, got " + loggingRegistry.getPurgedObjectCount(),
+      loggingRegistry.getPurgedObjectCount() >= 15 );
+  }
+
+  @Test
+  public void testPurgeDoesNotDoubleSubtractActiveChannelsAboveMaxSize() {
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 100 );
+    loggingRegistry.reset();
+
+    // 100 active buffered channels + 100 removable channels = 200.
+    // Target is max(0.9 * 100, 1.1 * 100) = 110 -> should purge 90 removable entries.
+    populateLoggingRegistry( 100, loggingRegistry, true, true );
+    populateLoggingRegistry( 100, loggingRegistry, true, false );
+
+    loggingRegistry.invokePurge();
+
+    assertEquals( "Active buffered channels must remain protected",
+      100, loggingRegistry.getLogChannelFileWriterBufferIds().size() );
+    assertThat( "Registry map should drop to <= 110% of active channels instead of stalling near 210%",
+      loggingRegistry.getRegistryMapSize(), lessThanOrEqualTo( 110 ) );
+    assertTrue( "Expected at least 90 removable entries purged, got " + loggingRegistry.getPurgedObjectCount(),
+      loggingRegistry.getPurgedObjectCount() >= 90 );
+  }
+
+  @Test
+  public void testPurgeSustainedChurnKeepsMapBoundedWithActiveBuffers() {
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 100 );
+    loggingRegistry.reset();
+
+    // 30 active buffered channels remain open while jobs/transformations run repeatedly.
+    populateLoggingRegistry( 30, loggingRegistry, true, true );
+
+    for ( int cycle = 0; cycle < 20; cycle++ ) {
+      populateLoggingRegistry( 15, loggingRegistry, true, false );
+      loggingRegistry.invokePurge();
+    }
+
+    assertThat( "Sustained churn with active buffers must stay bounded at <= 90% of maxSize",
+      loggingRegistry.getRegistryMapSize(), lessThanOrEqualTo( 90 ) );
+  }
+
+  @Test
+  public void testRemoveOrphansPrunesPurgedChildrenFromSurvivingParent() {
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 10 );
+    loggingRegistry.reset();
+
+    // Long-lived non-purgeable parent (e.g., Carte/Server root channel)
+    SimpleLoggingObject parent = new SimpleLoggingObject( "carte-root", LoggingObjectType.CARTE, null );
+    String parentId = loggingRegistry.registerLoggingSource( parent, false );
+    LoggingObjectInterface registeredParent = loggingRegistry.getLoggingObject( parentId );
+
+    for ( int i = 0; i < 50; i++ ) {
+      SimpleLoggingObject child = new SimpleLoggingObject( "job-" + i, LoggingObjectType.JOB, registeredParent );
+      loggingRegistry.registerLoggingSource( child, true );
+    }
+
+    loggingRegistry.invokePurge();
+
+    assertThat( "Registry map should be trimmed below maxSize",
+      loggingRegistry.getRegistryMapSize(), lessThanOrEqualTo( 10 ) );
+
+    List<String> trackedChildren = loggingRegistry.dumpChildren().get( parentId );
+    assertNotNull( "Surviving parent should still have children entry for remaining live children", trackedChildren );
+    Map<String, LoggingObjectInterface> liveItems = loggingRegistry.dumpItems();
+    for ( String childId : trackedChildren ) {
+      assertTrue( "childrenMap retained purged child ID " + childId + " under surviving parent (size="
+        + trackedChildren.size() + ", liveMapSize=" + liveItems.size() + ")",
+        liveItems.containsKey( childId ) );
     }
   }
 }
