@@ -529,4 +529,71 @@ public class LoggingRegistryTest {
         liveItems.containsKey( childId ) );
     }
   }
+
+  @Test
+  public void testRemoveOrphansPreservesAncestryForBufferedEventsUntilDiscarded() {
+    KettleLogStore.init();
+    LoggingBuffer appender = KettleLogStore.getAppender();
+    appender.clear();
+
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 10 );
+    loggingRegistry.reset();
+
+    try {
+      SimpleLoggingObject parent = new SimpleLoggingObject( "carte-parent", LoggingObjectType.CARTE, null );
+      String parentId = loggingRegistry.registerLoggingSource( parent, false );
+      LoggingObjectInterface registeredParent = loggingRegistry.getLoggingObject( parentId );
+
+      SimpleLoggingObject child = new SimpleLoggingObject( "child-job", LoggingObjectType.JOB, registeredParent );
+      String childId = loggingRegistry.registerLoggingSource( child, true );
+      LoggingObjectInterface registeredChild = loggingRegistry.getLoggingObject( childId );
+
+      SimpleLoggingObject grandChild =
+        new SimpleLoggingObject( "grandchild-trans", LoggingObjectType.TRANS, registeredChild );
+      String grandChildId = loggingRegistry.registerLoggingSource( grandChild, true );
+
+      // Buffer events for child and grandchild in KettleLogStore
+      KettleLoggingEvent childEvent = new KettleLoggingEvent();
+      childEvent.setMessage( new LogMessage( "child-buffered-line", childId, LogLevel.BASIC ) );
+      appender.addLogggingEvent( childEvent );
+
+      KettleLoggingEvent grandChildEvent = new KettleLoggingEvent();
+      grandChildEvent.setMessage( new LogMessage( "grandchild-buffered-line", grandChildId, LogLevel.BASIC ) );
+      appender.addLogggingEvent( grandChildEvent );
+
+      // Register enough additional entries to trigger purge of child and grandchild from map
+      populateLoggingRegistry( 30, loggingRegistry, true, false );
+      loggingRegistry.invokePurge();
+
+      assertNull( "Child should have been purged from registry map", loggingRegistry.getLoggingObject( childId ) );
+      assertNull( "Grandchild should have been purged from registry map",
+        loggingRegistry.getLoggingObject( grandChildId ) );
+
+      // Parent-channel retrieval must still reach buffered events from purged child & grandchild
+      String parentLog = appender.getBuffer( parentId, false ).toString();
+      assertTrue( "Parent log retrieval must still include buffered child event",
+        parentLog.contains( "child-buffered-line" ) );
+      assertTrue( "Parent log retrieval must still include buffered grandchild event",
+        parentLog.contains( "grandchild-buffered-line" ) );
+
+      // Discarding lines via parent must remove buffered events and allow orphan pruning
+      KettleLogStore.discardLines( parentId, false );
+
+      String afterDiscard = appender.getBuffer( parentId, false ).toString();
+      assertFalse( "Child buffered event should be discarded via parent",
+        afterDiscard.contains( "child-buffered-line" ) );
+      assertFalse( "Grandchild buffered event should be discarded via parent",
+        afterDiscard.contains( "grandchild-buffered-line" ) );
+      assertFalse( "Child should no longer be retained in childrenMap after discard",
+        loggingRegistry.dumpChildren().containsKey( childId ) );
+      assertNull( "Parent should have no orphaned children left in childrenMap after discard",
+        loggingRegistry.dumpChildren().get( parentId ) );
+    } finally {
+      appender.clear();
+      loggingRegistry.reset();
+    }
+  }
 }
