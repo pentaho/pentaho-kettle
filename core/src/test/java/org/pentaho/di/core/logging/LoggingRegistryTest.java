@@ -598,4 +598,76 @@ public class LoggingRegistryTest {
       loggingRegistry.reset();
     }
   }
+
+  @Test
+  public void testLogChannelFirstEventAfterPurgeRemainsReachableFromParentAndDiscardable() {
+    KettleLogStore.init();
+    LoggingBuffer appender = KettleLogStore.getAppender();
+    appender.clear();
+
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 10 );
+    loggingRegistry.reset();
+
+    try {
+      SimpleLoggingObject parent = new SimpleLoggingObject( "carte-parent-live", LoggingObjectType.CARTE, null );
+      String parentId = loggingRegistry.registerLoggingSource( parent, false );
+      LoggingObjectInterface registeredParent = loggingRegistry.getLoggingObject( parentId );
+
+      SimpleLoggingObject child = new SimpleLoggingObject( "quiet-child-job", LoggingObjectType.JOB, registeredParent );
+      LogChannel childLogChannel = new LogChannel( child, registeredParent );
+      LoggingObjectInterface registeredChild = loggingRegistry.getLoggingObject( childLogChannel.getLogChannelId() );
+
+      SimpleLoggingObject grandChild =
+        new SimpleLoggingObject( "quiet-grandchild-trans", LoggingObjectType.TRANS, registeredChild );
+      LogChannel grandChildLogChannel = new LogChannel( grandChild, registeredChild );
+      String childId = childLogChannel.getLogChannelId();
+      String grandChildId = grandChildLogChannel.getLogChannelId();
+
+      // Purge child and grandchild BEFORE either emits any log event
+      populateLoggingRegistry( 30, loggingRegistry, true, false );
+      loggingRegistry.invokePurge();
+
+      assertNull( "Child should have been purged from registry map", loggingRegistry.getLoggingObject( childId ) );
+      assertNull( "Grandchild should have been purged from registry map",
+        loggingRegistry.getLoggingObject( grandChildId ) );
+
+      // Now the still-running grandchild emits its very first log event using its cached LogChannel
+      grandChildLogChannel.logBasic( "late-grandchild-event-after-purge" );
+      // A second late event must not duplicate parent-child links
+      grandChildLogChannel.logBasic( "second-late-grandchild-event" );
+
+      // Parent-channel log retrieval must include the late events
+      String parentLog = appender.getBuffer( parentId, false ).toString();
+      assertTrue( "Parent log retrieval must include late event emitted after registry purge",
+        parentLog.contains( "late-grandchild-event-after-purge" ) );
+      assertTrue( "Parent log retrieval must include second late event",
+        parentLog.contains( "second-late-grandchild-event" ) );
+
+      // Another purge cycle must keep the restored ancestry while the buffered event exists
+      populateLoggingRegistry( 15, loggingRegistry, true, false );
+      loggingRegistry.invokePurge();
+      assertTrue( "Restored ancestry must survive subsequent purge while buffered event exists",
+        appender.getBuffer( parentId, false ).toString().contains( "late-grandchild-event-after-purge" ) );
+
+      // Discarding via parent must remove the late buffered event and prune the restored ancestry
+      KettleLogStore.discardLines( parentId, false );
+      assertFalse( "Late buffered event must be discarded via parent",
+        appender.getBuffer( parentId, false ).toString().contains( "late-grandchild-event-after-purge" ) );
+      assertFalse( "Child ancestry should be pruned after discard",
+        loggingRegistry.dumpChildren().containsKey( childId ) );
+      assertNull( "Parent should have no orphaned children left after discard",
+        loggingRegistry.dumpChildren().get( parentId ) );
+
+      // Emitting after the root parent itself has been discarded must not resurrect dead ancestry
+      grandChildLogChannel.logBasic( "event-after-parent-discarded" );
+      assertFalse( "Dead root ancestry must not be resurrected after parent removal",
+        loggingRegistry.dumpChildren().containsKey( parentId ) );
+    } finally {
+      appender.clear();
+      loggingRegistry.reset();
+    }
+  }
 }
