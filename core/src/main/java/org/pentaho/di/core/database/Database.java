@@ -1998,17 +1998,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         setValues( params, data ); // set the dates etc!
         log.snap( Metrics.METRIC_DATABASE_SQL_VALUES_STOP, databaseMeta.getName() );
 
-        if ( canWeSetFetchSize( pstmt ) ) {
-          int maxRows = pstmt.getMaxRows();
-          int fs = Math.max( Const.FETCH_SIZE, maxRows );
-          if ( databaseMeta.isMySQLVariant() ) {
-            setMysqlFetchSize( pstmt, fs, maxRows );
-          } else {
-            pstmt.setFetchSize( fs );
-          }
-
-          pstmt.setFetchDirection( fetchMode );
-        }
+        handleFetchSizeAndDirection( pstmt, fetchMode );
 
         if ( rowlimit > 0 && databaseMeta.supportsSetMaxRows() ) {
           pstmt.setMaxRows( rowlimit );
@@ -2021,16 +2011,9 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         log.snap( Metrics.METRIC_DATABASE_CREATE_SQL_START, databaseMeta.getName() );
         selStmt = connection.createStatement();
         log.snap( Metrics.METRIC_DATABASE_CREATE_SQL_STOP, databaseMeta.getName() );
-        if ( canWeSetFetchSize( selStmt ) ) {
-          int fs = Math.max( Const.FETCH_SIZE, selStmt.getMaxRows() );
-          if ( databaseMeta.isMySQLVariant()
-            && databaseMeta.isStreamingResults() ) {
-            selStmt.setFetchSize( Integer.MIN_VALUE );
-          } else {
-            selStmt.setFetchSize( fs );
-          }
-          selStmt.setFetchDirection( fetchMode );
-        }
+
+        handleFetchSizeAndDirection( selStmt, fetchMode );
+
         if ( rowlimit > 0 && databaseMeta.supportsSetMaxRows() ) {
           selStmt.setMaxRows( rowlimit );
         }
@@ -2055,6 +2038,20 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     return res;
   }
 
+  private void handleFetchSizeAndDirection( Statement statement, int fetchMode ) throws SQLException, KettleDatabaseException {
+    if ( canWeSetFetchSize( statement ) ) {
+      int maxRows = statement.getMaxRows();
+      int fs = Math.max( Const.FETCH_SIZE, maxRows );
+      if ( databaseMeta.isMySQLVariant() ) {
+        setMysqlFetchSize( statement, fs, maxRows );
+      } else {
+        statement.setFetchSize( fs );
+      }
+
+      statement.setFetchDirection( fetchMode );
+    }
+  }
+
   private boolean canWeSetFetchSize( Statement statement ) throws SQLException {
     return databaseMeta.isFetchSizeSupported()
       && ( statement.getMaxRows() > 0
@@ -2074,19 +2071,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       setValues( params, data, ps ); // set the parameters!
       log.snap( Metrics.METRIC_DATABASE_SQL_VALUES_STOP, databaseMeta.getName() );
 
-      if ( canWeSetFetchSize( ps ) ) {
-        int maxRows = ps.getMaxRows();
-        int fs = Math.max( Const.FETCH_SIZE, maxRows );
-        // mysql have some restriction on fetch size assignment
-        if ( databaseMeta.isMySQLVariant() ) {
-          setMysqlFetchSize( ps, fs, maxRows );
-        } else {
-          // other databases seems not.
-          ps.setFetchSize( fs );
-        }
-
-        ps.setFetchDirection( ResultSet.FETCH_FORWARD );
-      }
+      handleFetchSizeAndDirection( ps, ResultSet.FETCH_FORWARD );
 
       if ( rowlimit > 0 && databaseMeta.supportsSetMaxRows() ) {
         ps.setMaxRows( rowlimit );
@@ -2113,7 +2098,11 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
 
   void setMysqlFetchSize( Statement ps, int fs, int getMaxRows ) throws SQLException, KettleDatabaseException {
     if ( databaseMeta.isStreamingResults() && getDatabaseMetaData().getDriverMajorVersion() == 3 ) {
-      ps.setFetchSize( Integer.MIN_VALUE );
+      if( !( databaseMeta.getDatabaseInterface() instanceof MariaDBDatabaseMeta ) ) {
+        ps.setFetchSize( Integer.MIN_VALUE );
+      } else {
+        ps.setFetchSize( 1 );
+      }
     } else if ( fs <= getMaxRows ) {
       // PDI-11373 do not set fetch size more than max rows can returns
       ps.setFetchSize( fs );
