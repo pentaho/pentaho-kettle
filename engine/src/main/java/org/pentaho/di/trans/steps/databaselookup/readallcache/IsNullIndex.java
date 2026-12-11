@@ -39,6 +39,11 @@ class IsNullIndex extends Index implements Comparator<Index.IndexedValue> {
 
   @Override
   void doApply( SearchingContext context, ValueMetaInterface lookupMeta, Object lookupValue ) throws KettleException {
+    if ( context.hasSmallCandidates() && rows != null ) {
+      filterSmallCandidates( context );
+      return;
+    }
+
     int artificialRow = isMatchingNull ? Integer.MAX_VALUE : -1;
 
     int afterLastValue = findInsertionPointOf( new IndexedValue( null, artificialRow ) );
@@ -48,7 +53,8 @@ class IsNullIndex extends Index implements Comparator<Index.IndexedValue> {
     } else {
       int length = values.length;
 
-      int start, end;
+      int start;
+      int end;
       if ( afterLastValue < length / 2 ) {
         start = 0;
         end = afterLastValue;
@@ -64,6 +70,27 @@ class IsNullIndex extends Index implements Comparator<Index.IndexedValue> {
 
       context.intersect( bitSet, ( start != 0 ) );
     }
+  }
+
+  /**
+   * Filters an existing small candidate set directly for {@code IS NULL} / {@code IS NOT NULL} without scanning the
+   * sorted index.
+   *
+   * @param context search context in small-candidate mode
+   * @throws KettleException if null evaluation fails
+   */
+  private void filterSmallCandidates( SearchingContext context ) throws KettleException {
+    int[] small = context.getSmallCandidates();
+    int count = context.getSmallCount();
+    int out = 0;
+    for ( int i = 0; i < count; i++ ) {
+      int row = small[ i ];
+      boolean isNull = valueMeta.isNull( rows[ row ][ column ] );
+      if ( isNull == isMatchingNull ) {
+        small[ out++ ] = row;
+      }
+    }
+    context.setSmallCount( out );
   }
 
 

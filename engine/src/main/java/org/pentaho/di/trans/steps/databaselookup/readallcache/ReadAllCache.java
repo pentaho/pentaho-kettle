@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
 import java.util.PriorityQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * This is a read-only array-based cache to be used in
@@ -46,6 +47,14 @@ public class ReadAllCache implements DatabaseLookupData.Cache {
   // this is an array of pairs (column; condition),
   // such structure was chosen not to introduce separate data-container class
   private final int[][] otherConditions;
+
+  /**
+   * Reusable search workspace for the common single-threaded {@code DatabaseLookup.lookupValues()} path, guarded by
+   * {@link #contextInUse} to avoid per-lookup {@link BitSet} allocations without {@code ThreadLocal} retention.
+   */
+  private final SearchingContext reusableContext = new SearchingContext();
+  /** Exclusive-use guard for {@link #reusableContext}; concurrent callers fall back to a fresh context. */
+  private final AtomicBoolean contextInUse = new AtomicBoolean( false );
 
   ReadAllCache( DatabaseLookupData stepData, Object[][] keys, RowMetaInterface keysMeta, Object[][] data ) {
     this.stepData = stepData;
@@ -119,20 +128,57 @@ public class ReadAllCache implements DatabaseLookupData.Cache {
       return null;
     }
 
-    SearchingContext context = new SearchingContext();
-    context.init( keys.length );
+    boolean acquired = contextInUse.compareAndSet( false, true );
+    SearchingContext context = acquired ? reusableContext : new SearchingContext();
+    try {
+      context.init( keys.length );
 
-    for ( Index index : indexes ) {
-      int column = index.getColumn();
-      // IS (NOT) NULL operation does not require second argument
-      // hence, lookupValue can be absent
-      // basically, the index ignores both meta and value, so we can pass everything there
-      Object lookupValue = ( column < lookupRow.length ) ? lookupRow[ column ] : null;
-      index.applyRestrictionsTo( context, lookupMeta.getValueMeta( column ), lookupValue );
-      if ( context.isEmpty() ) {
-        // if nothing matches, break the search
-        return null;
+      for ( Index index : indexes ) {
+        int column = index.getColumn();
+        // IS (NOT) NULL operation does not require second argument
+        // hence, lookupValue can be absent
+        // basically, the index ignores both meta and value, so we can pass everything there
+        Object lookupValue = ( column < lookupRow.length ) ? lookupRow[ column ] : null;
+        index.applyRestrictionsTo( context, lookupMeta.getValueMeta( column ), lookupValue );
+        if ( context.isEmpty() ) {
+          // if nothing matches, break the search
+          return null;
+        }
       }
+
+      int candidate = findMatchingCandidate( context, lookupMeta, lookupRow );
+      return candidate >= 0 ? data[ candidate ] : null;
+    } finally {
+      if ( acquired ) {
+        contextInUse.set( false );
+      }
+    }
+  }
+
+  /**
+   * Finds the lowest row index among surviving candidates that also satisfies {@link #otherConditions}.
+   *
+   * @param context    the populated search context after all indexed restrictions ran
+   * @param lookupMeta metadata for {@code lookupRow}
+   * @param lookupRow  the input lookup values
+   * @return the first matching row index, or {@code -1} if no candidate matches
+   * @throws KettleException if a comparison fails
+   */
+  private int findMatchingCandidate( SearchingContext context, RowMetaInterface lookupMeta, Object[] lookupRow )
+    throws KettleException {
+    if ( context.hasSmallCandidates() ) {
+      int[] small = context.getSmallCandidates();
+      int count = context.getSmallCount();
+      if ( otherConditions.length == 0 ) {
+        return small[ 0 ];
+      }
+      for ( int idx = 0; idx < count; idx++ ) {
+        int candidate = small[ idx ];
+        if ( matchesOtherConditions( keys[ candidate ], lookupMeta, lookupRow ) ) {
+          return candidate;
+        }
+      }
+      return -1;
     }
 
     // iterate through all elements survived after filtering stage
@@ -140,49 +186,61 @@ public class ReadAllCache implements DatabaseLookupData.Cache {
     BitSet candidates = context.getCandidates();
     int candidate = candidates.nextSetBit( 0 );
     while ( candidate != -1 ) {
-      Object[] dataKeys = keys[ candidate ];
-
-      boolean matches = true;
-      int lookupShift = 0;
-      for ( int i = 0, len = otherConditions.length; i < len && matches; i++ ) {
-        int[] columnConditionPair = otherConditions[ i ];
-
-        final int column = columnConditionPair[ 0 ];
-        Object keyData = dataKeys[ column ];
-        ValueMetaInterface keyMeta = keysMeta.getValueMeta( column );
-
-        int lookupIndex = column + lookupShift;
-        Object cmpData = lookupRow[ lookupIndex ];
-        ValueMetaInterface cmpMeta = lookupMeta.getValueMeta( lookupIndex );
-
-        int condition = columnConditionPair[ 1 ];
-        if ( condition == DatabaseLookupMeta.CONDITION_BETWEEN ) {
-          // BETWEEN is a special condition demanding two arguments
-          // technically there are no obstacles to implement it,
-          // as it is just a short form of: (a <= b) && (b <= c)
-          // however, let it be so for now
-          matches = ( keyMeta.compare( keyData, cmpMeta, cmpData ) >= 0 );
-          if ( matches ) {
-            lookupShift++;
-            lookupIndex++;
-            ValueMetaInterface cmpMeta2 = lookupMeta.getValueMeta( lookupIndex );
-            Object cmpData2 = lookupRow[ lookupIndex ];
-            matches = ( keyMeta.compare( keyData, cmpMeta2, cmpData2 ) <= 0 );
-          }
-        } else {
-          // if not BETWEEN, than it is LIKE (or some new operator)
-          // for now, LIKE is not supported here
-          matches = false;
-          stepData.hasDBCondition = true;
-        }
+      if ( matchesOtherConditions( keys[ candidate ], lookupMeta, lookupRow ) ) {
+        return candidate;
       }
-      if ( matches ) {
-        return data[ candidate ];
+      candidate = candidates.nextSetBit( candidate + 1 );
+    }
+    return -1;
+  }
+
+  /**
+   * Evaluates non-indexed conditions ({@code BETWEEN} and unsupported operators such as {@code LIKE}) against one
+   * candidate row.
+   *
+   * @param dataKeys   key values of the candidate row
+   * @param lookupMeta metadata for {@code lookupRow}
+   * @param lookupRow  the input lookup values
+   * @return {@code true} if all {@link #otherConditions} match
+   * @throws KettleException if a comparison fails
+   */
+  private boolean matchesOtherConditions( Object[] dataKeys, RowMetaInterface lookupMeta, Object[] lookupRow )
+    throws KettleException {
+    boolean matches = true;
+    int lookupShift = 0;
+    for ( int i = 0, len = otherConditions.length; i < len && matches; i++ ) {
+      int[] columnConditionPair = otherConditions[ i ];
+
+      final int column = columnConditionPair[ 0 ];
+      Object keyData = dataKeys[ column ];
+      ValueMetaInterface keyMeta = keysMeta.getValueMeta( column );
+
+      int lookupIndex = column + lookupShift;
+      Object cmpData = lookupRow[ lookupIndex ];
+      ValueMetaInterface cmpMeta = lookupMeta.getValueMeta( lookupIndex );
+
+      int condition = columnConditionPair[ 1 ];
+      if ( condition == DatabaseLookupMeta.CONDITION_BETWEEN ) {
+        // BETWEEN is a special condition demanding two arguments
+        // technically there are no obstacles to implement it,
+        // as it is just a short form of: (a <= b) && (b <= c)
+        // however, let it be so for now
+        matches = ( keyMeta.compare( keyData, cmpMeta, cmpData ) >= 0 );
+        if ( matches ) {
+          lookupShift++;
+          lookupIndex++;
+          ValueMetaInterface cmpMeta2 = lookupMeta.getValueMeta( lookupIndex );
+          Object cmpData2 = lookupRow[ lookupIndex ];
+          matches = ( keyMeta.compare( keyData, cmpMeta2, cmpData2 ) <= 0 );
+        }
       } else {
-        candidate = candidates.nextSetBit( candidate + 1 );
+        // if not BETWEEN, than it is LIKE (or some new operator)
+        // for now, LIKE is not supported here
+        matches = false;
+        stepData.hasDBCondition = true;
       }
     }
-    return null;
+    return matches;
   }
 
   @Override

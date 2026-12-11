@@ -35,17 +35,33 @@ public class DefaultCache implements DatabaseLookupData.Cache {
 
   private final DatabaseLookupData data;
   private final LinkedHashMap<RowMetaAndData, Object[]> map;
+  /**
+   * Key metadata captured from the first {@link #storeRowInCache} call and reused for all stored and probe keys so
+   * {@link RowMetaAndData#compareTo} and {@link RowMetaAndData#equals} always apply identical case-sensitivity,
+   * collation, and sort settings inside treeified {@link LinkedHashMap} buckets.
+   */
+  private RowMetaInterface storedKeyMeta;
 
   DefaultCache( DatabaseLookupData data, int capacity ) {
     this.data = data;
     map = new LinkedHashMap<>( capacity );
   }
 
+  /**
+   * Returns the metadata to wrap probe keys with: prefers {@link #storedKeyMeta} once entries have been cached,
+   * falling back to {@code data.lookupMeta} when the cache is still empty.
+   *
+   * @return the {@link RowMetaInterface} to use for map lookups
+   */
+  private RowMetaInterface resolveProbeKeyMeta() {
+    return ( storedKeyMeta != null ) ? storedKeyMeta : data.lookupMeta;
+  }
+
   @Override
   public Object[] getRowFromCache( RowMetaInterface lookupMeta, Object[] lookupRow ) throws KettleException {
     if ( data.allEquals ) {
       // only do the map lookup when all equals otherwise conditions >, <, <> will give wrong results
-      Object[] row = map.get( new RowMetaAndData( data.lookupMeta, lookupRow ) );
+      Object[] row = map.get( new RowMetaAndData( resolveProbeKeyMeta(), lookupRow ) );
       if ( row != null ) {
         return row;
       }
@@ -126,7 +142,10 @@ public class DefaultCache implements DatabaseLookupData.Cache {
   @Override
   public void storeRowInCache( DatabaseLookupMeta meta, RowMetaInterface lookupMeta, Object[] lookupRow,
                                Object[] add ) {
-    map.computeIfAbsent( new RowMetaAndData( lookupMeta, lookupRow ), k -> add );
+    if ( storedKeyMeta == null ) {
+      storedKeyMeta = lookupMeta;
+    }
+    map.computeIfAbsent( new RowMetaAndData( storedKeyMeta, lookupRow ), k -> add );
 
     // DEinspanjer 2009-02-01: If you had previously set a cache size and then turned on load all, this
     // method would throw out entries if the previous cache size wasn't big enough.

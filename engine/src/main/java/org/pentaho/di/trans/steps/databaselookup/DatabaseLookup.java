@@ -206,12 +206,24 @@ public class DatabaseLookup extends BaseStep implements StepInterface {
     return outputRow;
   }
 
+  /**
+   * Checks whether {@code dateMask} is one of the timeless date formats in {@link Const#getTimelessDateFormats()}
+   * without allocating an intermediate {@code List} wrapper on each date key lookup.
+   *
+   * @param dateMask the conversion mask configured on the input date field (may be {@code null})
+   * @return {@code true} if {@code dateMask} matches a timeless date format
+   */
   @VisibleForTesting
   boolean isTimelessMask( String dateMask ) {
     if ( dateMask == null ) {
       return false;
     }
-    return Arrays.asList( Const.getTimelessDateFormats() ).contains( dateMask );
+    for ( String format : Const.getTimelessDateFormats() ) {
+      if ( dateMask.equals( format ) ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @VisibleForTesting

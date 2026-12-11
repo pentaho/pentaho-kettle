@@ -30,6 +30,8 @@ abstract class Index {
   final int column;
   final ValueMetaInterface valueMeta;
   final IndexedValue[] values;
+  Object[][] rows;
+  private Comparator<IndexedValue> cachedComparator;
 
   Index( int column, ValueMetaInterface valueMeta, int rowsAmount ) {
     this.column = column;
@@ -41,12 +43,26 @@ abstract class Index {
     return new IndexValueComparator( valueMeta );
   }
 
+  /**
+   * Returns a cached {@link Comparator} instance (populated during {@link #performIndexingOf}) to avoid allocating a
+   * new comparator on every binary search.
+   *
+   * @return comparator ordering {@link IndexedValue} entries by value then row index
+   */
+  private Comparator<IndexedValue> getComparator() {
+    if ( cachedComparator == null ) {
+      cachedComparator = createComparator();
+    }
+    return cachedComparator;
+  }
+
   void performIndexingOf( Object[][] rows ) {
+    this.rows = rows;
     for ( int i = 0, len = rows.length; i < len; i++ ) {
       values[ i ] = new IndexedValue( rows[ i ][ column ], i );
     }
     // sort values using meta to compare and row number as seconds dimension
-    Arrays.sort( values, createComparator() );
+    Arrays.sort( values, getComparator() );
   }
 
   /**
@@ -56,7 +72,7 @@ abstract class Index {
    * @return decoded index
    */
   int findInsertionPointOf( IndexedValue value ) {
-    int index = Arrays.binarySearch( values, value, createComparator() );
+    int index = Arrays.binarySearch( values, value, getComparator() );
     // index == ( -insertion_point - 1)
     return -( index + 1 );
   }

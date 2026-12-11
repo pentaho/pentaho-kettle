@@ -206,4 +206,71 @@ public class RowMetaAndDataTest {
     assertTrue( row.isEmptyValue( "timestamp" ) );
     assertTrue( row.isEmptyValue( "inet" ) );
   }
+
+  @Test
+  public void testCompareToAndMixedHashDistribution() throws Exception {
+    RowMeta keyMeta = new RowMeta();
+    keyMeta.addValueMeta( new ValueMetaInteger( "k1" ) );
+    keyMeta.addValueMeta( new ValueMetaInteger( "k2" ) );
+
+    RowMetaAndData a = new RowMetaAndData( keyMeta, 1L, 3100L );
+    RowMetaAndData b = new RowMetaAndData( keyMeta, 2L, 3069L );
+    RowMetaAndData aCopy = new RowMetaAndData( keyMeta, 1L, 3100L );
+
+    assertTrue( a.compareTo( b ) < 0 );
+    assertTrue( b.compareTo( a ) > 0 );
+    assertEquals( 0, a.compareTo( aCopy ) );
+    assertEquals( a, aCopy );
+    assertEquals( a.hashCode(), aCopy.hashCode() );
+
+    // Pairs (i, 31*(N-i)) all collide under Arrays.deepHashCode, but must spread under mixedDeepHashCode.
+    java.util.Set<Integer> hashes = new java.util.HashSet<>();
+    int count = 200;
+    for ( int i = 0; i < count; i++ ) {
+      hashes.add( new RowMetaAndData( keyMeta, (long) i, 31L * ( count - i ) ).hashCode() );
+    }
+    assertTrue( "Expected high hash diversity for composite keys, got " + hashes.size(), hashes.size() > 190 );
+
+    // Binary field equality/hash consistency (PDI-16562) and array/null branches
+    RowMeta binMeta = new RowMeta();
+    binMeta.addValueMeta( new ValueMetaBinary( "bin" ) );
+    RowMetaAndData bin1 = new RowMetaAndData( binMeta, new Object[] { new byte[] { 1, 2, 3 } } );
+    RowMetaAndData bin2 = new RowMetaAndData( binMeta, new Object[] { new byte[] { 1, 2, 3 } } );
+    assertEquals( bin1.hashCode(), bin2.hashCode() );
+    assertEquals( 0, bin1.compareTo( bin2 ) );
+    assertEquals( bin1, bin2 );
+    org.junit.Assert.assertNotEquals( null, bin1 );
+
+    RowMetaAndData nullData = new RowMetaAndData( keyMeta, (Object[]) null );
+    assertEquals( 0, nullData.hashCode() );
+    RowMetaAndData withArrays = new RowMetaAndData( keyMeta, null, new Object[] { "x" }, new int[] { 1, 2 } );
+    RowMetaAndData withArraysCopy = new RowMetaAndData( keyMeta, null, new Object[] { "x" }, new int[] { 1, 2 } );
+    assertEquals( withArrays.hashCode(), withArraysCopy.hashCode() );
+
+    // Non-RowMeta RowMetaInterface delegates to rowMeta.hashCode(data) and compareAscendingFallback
+    org.pentaho.di.core.row.RowMetaInterface customMeta = org.mockito.Mockito.mock( org.pentaho.di.core.row.RowMetaInterface.class );
+    Object[] customData = new Object[] { "custom" };
+    org.mockito.Mockito.when( customMeta.hashCode( customData ) ).thenReturn( 4242 );
+    assertEquals( 4242, new RowMetaAndData( customMeta, customData ).hashCode() );
+
+    ValueMetaString descVm = new ValueMetaString( "k1" );
+    descVm.setSortedDescending( true );
+    org.mockito.Mockito.when( customMeta.size() ).thenReturn( 1 );
+    org.mockito.Mockito.when( customMeta.getValueMeta( 0 ) ).thenReturn( descVm );
+    assertTrue( new RowMetaAndData( customMeta, "a" ).compareTo( new RowMetaAndData( customMeta, "b" ) ) < 0 );
+    assertTrue( new RowMetaAndData( customMeta, "b" ).compareTo( new RowMetaAndData( customMeta, "a" ) ) > 0 );
+    assertEquals( 0, new RowMetaAndData( customMeta, "a" ).compareTo( new RowMetaAndData( customMeta, "a" ) ) );
+
+    // RowMeta subclass inheriting hashCode(Object[]) must stay hash-compatible with RowMeta
+    RowMeta subMeta = new RowMeta() { };
+    subMeta.addValueMeta( new ValueMetaInteger( "k1" ) );
+    subMeta.addValueMeta( new ValueMetaInteger( "k2" ) );
+    RowMetaAndData baseKey = new RowMetaAndData( keyMeta, 1L, 3100L );
+    RowMetaAndData subKey = new RowMetaAndData( subMeta, 1L, 3100L );
+    assertEquals( baseKey, subKey );
+    assertEquals( baseKey.hashCode(), subKey.hashCode() );
+    java.util.Map<RowMetaAndData, String> map = new java.util.HashMap<>();
+    map.put( baseKey, "found" );
+    assertEquals( "found", map.get( subKey ) );
+  }
 }
