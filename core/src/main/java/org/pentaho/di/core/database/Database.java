@@ -510,7 +510,8 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         }
       } else {
         // using non-jndi and non-pooled connection -- just a simple JDBC
-        connectUsingClass( databaseMeta.getDriverClass(), partitionId );
+        connectUsingClass( LegacyDriverClassResolver.resolve( databaseMeta.getDriverClass(), databaseMeta.getName(), log ),
+          partitionId );
       }
 
       // See if we need to execute extra SQL statement...
