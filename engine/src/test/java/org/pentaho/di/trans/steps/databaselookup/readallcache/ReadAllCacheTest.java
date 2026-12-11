@@ -191,4 +191,125 @@ public class ReadAllCacheTest {
     Object[] found = cache.getRowFromCache( new RowMeta(), new Object[ 0 ] );
     assertArrayEquals( "(keys[1] == 1L) --> row 2", new Object[] { "one" }, found );
   }
+
+  @Test
+  public void repeatedMultiIndexLookupsWithSmallAndLargeCandidateSets() throws Exception {
+    stepData = new DatabaseLookupData();
+    stepData.conditions = new int[] { DatabaseLookupMeta.CONDITION_EQ, DatabaseLookupMeta.CONDITION_LE };
+
+    // Group 1 has 4 rows (small-candidate fast path); Group 2 has 80 rows (BitSet fallback > SMALL_LIMIT).
+    int total = 84;
+    ReadAllCache.Builder builder = new ReadAllCache.Builder( stepData, total );
+    RowMeta testKeysMeta = new RowMeta();
+    testKeysMeta.addValueMeta( new ValueMetaInteger( "grp" ) );
+    testKeysMeta.addValueMeta( new ValueMetaInteger( "seq" ) );
+    builder.setKeysMeta( testKeysMeta );
+
+    for ( long i = 0; i < 4; i++ ) {
+      builder.add( new Object[] { 1L, i * 10 }, new Object[] { "small-" + i } );
+    }
+    for ( long i = 0; i < 80; i++ ) {
+      builder.add( new Object[] { 2L, i * 10 }, new Object[] { "large-" + i } );
+    }
+    ReadAllCache cache = builder.build();
+
+    assertArrayEquals( new Object[] { "small-0" }, cache.getRowFromCache( testKeysMeta, new Object[] { 1L, 25L } ) );
+    assertNull( cache.getRowFromCache( testKeysMeta, new Object[] { 1L, -1L } ) );
+    assertArrayEquals( new Object[] { "large-0" }, cache.getRowFromCache( testKeysMeta, new Object[] { 2L, 500L } ) );
+    assertNull( cache.getRowFromCache( testKeysMeta, new Object[] { 2L, -5L } ) );
+    assertArrayEquals( new Object[] { "small-0" }, cache.getRowFromCache( testKeysMeta, new Object[] { 1L, 0L } ) );
+  }
+
+  @Test
+  public void smallCandidateFastPathAcrossAllIndexTypesAndBetween() throws Exception {
+    stepData = new DatabaseLookupData();
+    stepData.conditions = new int[] {
+      DatabaseLookupMeta.CONDITION_EQ,
+      DatabaseLookupMeta.CONDITION_NE,
+      DatabaseLookupMeta.CONDITION_LT,
+      DatabaseLookupMeta.CONDITION_GE,
+      DatabaseLookupMeta.CONDITION_GT,
+      DatabaseLookupMeta.CONDITION_IS_NULL,
+      DatabaseLookupMeta.CONDITION_BETWEEN
+    };
+
+    RowMeta testKeysMeta = new RowMeta();
+    for ( int i = 0; i < 7; i++ ) {
+      testKeysMeta.addValueMeta( new ValueMetaInteger( "k" + i ) );
+    }
+    ReadAllCache.Builder builder = new ReadAllCache.Builder( stepData, 3 );
+    builder.setKeysMeta( testKeysMeta );
+    builder.add( new Object[] { 1L, 99L, 5L, 10L, 20L, null, 50L }, new Object[] { "row0" } );
+    builder.add( new Object[] { 1L, 10L, 5L, 10L, 20L, null, 50L }, new Object[] { "row1" } );
+    builder.add( new Object[] { 1L, 10L, 5L, 10L, 20L, 1L, 50L }, new Object[] { "row2" } );
+    ReadAllCache cache = builder.build();
+
+    RowMeta lookupMeta = new RowMeta();
+    for ( int i = 0; i < 8; i++ ) {
+      lookupMeta.addValueMeta( new ValueMetaInteger( "l" + i ) );
+    }
+    // Matches row1 (k0=1, k1!=99, k2<10, k3>=10, k4>15, k5 IS NULL, k6 BETWEEN 40 AND 60)
+    assertArrayEquals( new Object[] { "row1" },
+      cache.getRowFromCache( lookupMeta, new Object[] { 1L, 99L, 10L, 10L, 15L, null, 40L, 60L } ) );
+    // Misses BETWEEN on small candidates
+    assertNull(
+      cache.getRowFromCache( lookupMeta, new Object[] { 1L, 99L, 10L, 10L, 15L, null, 60L, 70L } ) );
+  }
+
+  @Test
+  public void overlappingLookupsAndExceptionRecoveryReuseContext() throws Exception {
+    stepData = new DatabaseLookupData();
+    stepData.conditions = new int[] { DatabaseLookupMeta.CONDITION_EQ, DatabaseLookupMeta.CONDITION_LE };
+
+    java.util.concurrent.atomic.AtomicReference<ReadAllCache> cacheRef = new java.util.concurrent.atomic.AtomicReference<>();
+    java.util.concurrent.atomic.AtomicBoolean triggerNested = new java.util.concurrent.atomic.AtomicBoolean( false );
+    java.util.concurrent.atomic.AtomicBoolean triggerFailure = new java.util.concurrent.atomic.AtomicBoolean( false );
+    java.util.concurrent.atomic.AtomicReference<Object[]> nestedHit = new java.util.concurrent.atomic.AtomicReference<>();
+    java.util.concurrent.atomic.AtomicReference<Object[]> nestedMiss = new java.util.concurrent.atomic.AtomicReference<>();
+
+    RowMeta testKeysMeta = new RowMeta();
+    ValueMetaInteger hookMeta = new ValueMetaInteger( "grp" ) {
+      @Override
+      public int compare( Object data1, Object data2 ) throws org.pentaho.di.core.exception.KettleValueException {
+        if ( triggerFailure.compareAndSet( true, false ) ) {
+          throw new IllegalStateException( "simulated lookup failure" );
+        }
+        if ( triggerNested.compareAndSet( true, false ) ) {
+          try {
+            nestedHit.set( cacheRef.get().getRowFromCache( testKeysMeta, new Object[] { 2L, 20L } ) );
+            nestedMiss.set( cacheRef.get().getRowFromCache( testKeysMeta, new Object[] { 99L, 20L } ) );
+          } catch ( org.pentaho.di.core.exception.KettleException e ) {
+            throw new IllegalStateException( e );
+          }
+        }
+        return super.compare( data1, data2 );
+      }
+    };
+    testKeysMeta.addValueMeta( hookMeta );
+    testKeysMeta.addValueMeta( new ValueMetaInteger( "seq" ) );
+
+    ReadAllCache.Builder builder = new ReadAllCache.Builder( stepData, 2 );
+    builder.setKeysMeta( testKeysMeta );
+    builder.add( new Object[] { 1L, 10L }, new Object[] { "one" } );
+    builder.add( new Object[] { 2L, 20L }, new Object[] { "two" } );
+    ReadAllCache cache = builder.build();
+    cacheRef.set( cache );
+
+    // Overlapping lookup while outer lookup holds reusableContext (exercises contention fallback).
+    triggerNested.set( true );
+    Object[] outerResult = cache.getRowFromCache( testKeysMeta, new Object[] { 1L, 10L } );
+    assertArrayEquals( new Object[] { "one" }, outerResult );
+    assertArrayEquals( new Object[] { "two" }, nestedHit.get() );
+    assertNull( nestedMiss.get() );
+
+    // Exception during lookup must release reusableContext so subsequent lookups succeed.
+    triggerFailure.set( true );
+    try {
+      cache.getRowFromCache( testKeysMeta, new Object[] { 1L, 10L } );
+      org.junit.Assert.fail( "Expected simulated lookup failure" );
+    } catch ( IllegalStateException expected ) {
+      org.junit.Assert.assertEquals( "simulated lookup failure", expected.getMessage() );
+    }
+    assertArrayEquals( new Object[] { "two" }, cache.getRowFromCache( testKeysMeta, new Object[] { 2L, 20L } ) );
+  }
 }
