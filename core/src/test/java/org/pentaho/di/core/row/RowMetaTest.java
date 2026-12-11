@@ -38,6 +38,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -815,6 +816,31 @@ public class RowMetaTest {
       exec.shutdownNow();
     }
     assertEquals( 2, rm.size() );
+  }
+
+  @Test
+  public void testSnapshotFormattingEmptyCloneAndCloneRow() throws Exception {
+    RowMeta empty = new RowMeta();
+    assertTrue( empty.clone().isEmpty() );
+    assertEquals( "", empty.toString() );
+    assertEquals( "", empty.toStringMeta() );
+
+    RowMeta rm = new RowMeta();
+    rm.addValueMeta( new ValueMetaString( "a" ) );
+    rm.addValueMeta( new ValueMetaInteger( "b" ) );
+    rm.addValueMeta( bin );
+    assertTrue( rm.toString().contains( "a" ) && rm.toString().contains( ", " ) );
+    assertTrue( rm.toStringMeta().contains( "String" ) && rm.toStringMeta().contains( ", " ) );
+
+    byte[] bytes = new byte[] { 1, 2 };
+    Object[] row = new Object[] { "v", 42L, bytes };
+    Object[] cloned = rm.cloneRow( row );
+    assertEquals( "v", cloned[ 0 ] );
+    assertEquals( 42L, cloned[ 1 ] );
+    assertEquals( 2, ( (byte[]) cloned[ 2 ] ).length );
+
+    rm.setValueMetaList( Collections.emptyList() );
+    assertTrue( rm.isEmpty() );
   }
 
   private static void assertAllViewsAgree( RowMeta rm ) {
