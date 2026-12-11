@@ -444,6 +444,78 @@ public class RowMetaTest {
     }
   }
 
+  @Test
+  public void testLockFreeCompareAndEqualsOverloads() throws Exception {
+    RowMeta rm = new RowMeta();
+    assertTrue( rm.isEmpty() );
+    assertNull( rm.getValueMeta( -1 ) );
+    assertNull( rm.getValueMeta( 0 ) );
+
+    rm.addValueMeta( new ValueMetaString( "s" ) );
+    rm.addValueMeta( new ValueMetaInteger( "n" ) );
+    assertFalse( rm.isEmpty() );
+    RowMeta cloned = rm.clone();
+
+    Object[] r1 = new Object[] { "a", 1L };
+    Object[] r2 = new Object[] { "a", 2L };
+    Object[] r1Copy = new Object[] { "a", 1L };
+
+    assertTrue( rm.equals( r1, r1Copy, new int[] { 0, 1 } ) );
+    assertFalse( rm.equals( r1, r2, new int[] { 0, 1 } ) );
+    assertEquals( 0, rm.compare( r1, r1Copy, new int[] { 0, 1 }, new int[] { 0, 1 } ) );
+    assertTrue( rm.compare( r1, r2, new int[] { 0, 1 }, new int[] { 0, 1 } ) < 0 );
+    assertEquals( 0, rm.compare( r1, cloned, r1Copy, new int[] { 0, 1 }, new int[] { 0, 1 } ) );
+    assertTrue( rm.compare( r1, cloned, r2, new int[] { 0, 1 }, new int[] { 0, 1 } ) < 0 );
+  }
+
+  @Test
+  public void testCompareAndEqualsUseSingleSnapshotAcrossConcurrentClear() throws Exception {
+    RowMeta rm = new RowMeta();
+    ValueMetaString clearOnCompare = new ValueMetaString( "s" ) {
+      @Override
+      public int compare( Object data1, Object data2 ) throws KettleValueException {
+        rm.clear();
+        return super.compare( data1, data2 );
+      }
+
+      @Override
+      public int compare( Object data1, ValueMetaInterface meta2, Object data2 ) throws KettleValueException {
+        rm.clear();
+        return super.compare( data1, meta2, data2 );
+      }
+    };
+    int[] fields = new int[] { 0, 1 };
+    Object[] r1 = new Object[] { "a", 1L };
+    Object[] r2 = new Object[] { "a", 1L };
+
+    rm.addValueMeta( clearOnCompare );
+    rm.addValueMeta( new ValueMetaInteger( "n" ) );
+    assertTrue( rm.equals( r1, r2, fields ) );
+
+    rm.addValueMeta( clearOnCompare );
+    rm.addValueMeta( new ValueMetaInteger( "n" ) );
+    assertEquals( 0, rm.compare( r1, r2, fields, fields ) );
+
+    rm.addValueMeta( clearOnCompare );
+    rm.addValueMeta( new ValueMetaInteger( "n" ) );
+    assertEquals( 0, rm.compare( r1, rm, r2, fields, fields ) );
+  }
+
+  @Test
+  public void testSetValueMetaListDefensivelyCopiesInputList() {
+    RowMeta rm = new RowMeta();
+    List<ValueMetaInterface> input = new ArrayList<>();
+    input.add( new ValueMetaString( "s" ) );
+    input.add( new ValueMetaInteger( "n" ) );
+    rm.setValueMetaList( input );
+
+    input.clear();
+
+    assertEquals( 2, rm.size() );
+    assertEquals( 2, rm.getValueMetaList().size() );
+    assertEquals( "s", rm.getValueMeta( 0 ).getName() );
+  }
+
   private void fillRowMeta() {
     rowMeta.addValueMeta( 0, new ValueMetaString( "sample" ) );
     for ( int i = 1; i < 10; i++ ) {

@@ -42,16 +42,26 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 public class RowMeta implements RowMetaInterface {
   public static final String XML_META_TAG = "row-meta";
   public static final String XML_DATA_TAG = "row-data";
 
+  private static final ValueMetaInterface[] EMPTY_VALUE_METAS = new ValueMetaInterface[ 0 ];
+
   private final ReentrantReadWriteLock lock;
   private final RowMetaCache cache;
   List<ValueMetaInterface> valueMetaList;
+  /**
+   * Immutable copy-on-write snapshot of {@link #valueMetaList}, refreshed under {@code lock.writeLock()} on every
+   * mutation. High-frequency read methods ({@link #size()}, {@link #isEmpty()}, {@link #getValueMeta(int)},
+   * {@link #equals}, and {@link #compare}) read a single snapshot reference without acquiring {@code readLock()}.
+   */
+  private final AtomicReference<ValueMetaInterface[]> valueMetaArray = new AtomicReference<>( EMPTY_VALUE_METAS );
   List<Integer> needRealClone;
 
   public RowMeta() {
@@ -70,6 +80,7 @@ public class RowMeta implements RowMetaInterface {
       valueMetaList.add( ValueMetaFactory
         .cloneValueMeta( valueMetaInterface, targetType == null ? valueMetaInterface.getType() : targetType ) );
     }
+    valueMetaArray.set( snapshotValueMetaList() );
     this.needRealClone = rowMeta.needRealClone;
   }
 
@@ -77,7 +88,26 @@ public class RowMeta implements RowMetaInterface {
     lock = new ReentrantReadWriteLock();
     this.cache = rowMetaCache;
     this.valueMetaList = valueMetaList;
+    valueMetaArray.set( snapshotValueMetaList() );
     this.needRealClone = new ArrayList<>();
+  }
+
+  /**
+   * Publishes a fresh immutable array snapshot of {@link #valueMetaList} for lock-free readers.
+   *
+   * @throws IllegalMonitorStateException if the current thread does not hold {@code lock.writeLock()}
+   */
+  private void refreshValueMetaArray() {
+    if ( !lock.isWriteLockedByCurrentThread() ) {
+      throw new IllegalMonitorStateException( "refreshValueMetaArray() requires RowMeta writeLock" );
+    }
+    valueMetaArray.set( snapshotValueMetaList() );
+  }
+
+  private ValueMetaInterface[] snapshotValueMetaList() {
+    return valueMetaList.isEmpty()
+      ? EMPTY_VALUE_METAS
+      : valueMetaList.toArray( EMPTY_VALUE_METAS );
   }
 
   @Override
@@ -149,18 +179,24 @@ public class RowMeta implements RowMetaInterface {
   }
 
   /**
+   * Replaces the field list with a defensive copy of {@code valueMetaList}, rebuilding internal name mappings and
+   * refreshing the lock-free reader snapshot so subsequent external mutations to the supplied list cannot cause
+   * divergence.
+   *
    * @param valueMetaList the list of valueMeta to set
    */
   @Override
   public void setValueMetaList( List<ValueMetaInterface> valueMetaList ) {
     lock.writeLock().lock();
     try {
-      this.valueMetaList = valueMetaList;
+      List<ValueMetaInterface> ownedCopy = new ArrayList<>( valueMetaList );
+      this.valueMetaList = ownedCopy;
       this.cache.invalidate();
-      for ( int i = 0, len = valueMetaList.size(); i < len; i++ ) {
-        ValueMetaInterface valueMeta = valueMetaList.get( i );
+      for ( int i = 0, len = ownedCopy.size(); i < len; i++ ) {
+        ValueMetaInterface valueMeta = ownedCopy.get( i );
         cache.storeMapping( valueMeta.getName(), i );
       }
+      refreshValueMetaArray();
       this.needRealClone = null;
     } finally {
       lock.writeLock().unlock();
@@ -172,12 +208,7 @@ public class RowMeta implements RowMetaInterface {
    */
   @Override
   public int size() {
-    lock.readLock().lock();
-    try {
-      return valueMetaList.size();
-    } finally {
-      lock.readLock().unlock();
-    }
+    return valueMetaArray.get().length;
   }
 
   /**
@@ -185,12 +216,7 @@ public class RowMeta implements RowMetaInterface {
    */
   @Override
   public boolean isEmpty() {
-    lock.readLock().lock();
-    try {
-      return valueMetaList.isEmpty();
-    } finally {
-      lock.readLock().unlock();
-    }
+    return valueMetaArray.get().length == 0;
   }
 
   @Override
@@ -218,6 +244,7 @@ public class RowMeta implements RowMetaInterface {
         int sz = valueMetaList.size();
         valueMetaList.add( newMeta );
         cache.storeMapping( newMeta.getName(), sz );
+        refreshValueMetaArray();
         needRealClone = null;
       } finally {
         lock.writeLock().unlock();
@@ -247,6 +274,7 @@ public class RowMeta implements RowMetaInterface {
         valueMetaList.add( index, newMeta );
         cache.storeMapping( newMeta.getName(), index );
         cache.updateFrom( index + 1, valueMetaList );
+        refreshValueMetaArray();
         needRealClone = null;
       } finally {
         lock.writeLock().unlock();
@@ -262,15 +290,11 @@ public class RowMeta implements RowMetaInterface {
    */
   @Override
   public ValueMetaInterface getValueMeta( int index ) {
-    lock.readLock().lock();
-    try {
-      if ( ( index >= 0 ) && ( index < valueMetaList.size() ) ) {
-        return valueMetaList.get( index );
-      } else {
-        return null;
-      }
-    } finally {
-      lock.readLock().unlock();
+    ValueMetaInterface[] metas = valueMetaArray.get();
+    if ( ( index >= 0 ) && ( index < metas.length ) ) {
+      return metas[ index ];
+    } else {
+      return null;
     }
   }
 
@@ -297,6 +321,7 @@ public class RowMeta implements RowMetaInterface {
         }
         valueMetaList.set( index, newMeta );
         cache.replaceMapping( old.getName(), newMeta.getName(), index );
+        refreshValueMetaArray();
         needRealClone = null;
       } finally {
         lock.writeLock().unlock();
@@ -777,6 +802,7 @@ public class RowMeta implements RowMetaInterface {
     try {
       valueMetaList.clear();
       cache.invalidate();
+      refreshValueMetaArray();
       needRealClone = null;
     } finally {
       lock.writeLock().unlock();
@@ -807,6 +833,7 @@ public class RowMeta implements RowMetaInterface {
         cache.removeMapping( old.getName() );
         cache.updateFrom( index, valueMetaList );
       }
+      refreshValueMetaArray();
       needRealClone = null;
     } finally {
       lock.writeLock().unlock();
@@ -926,23 +953,37 @@ public class RowMeta implements RowMetaInterface {
    * @return true if the rows are considered equal, false if they are not.
    * @throws KettleValueException
    */
+  /**
+   * Returns the {@link ValueMetaInterface} at {@code index} from a captured snapshot, throwing
+   * {@link NullPointerException} if {@code index} is out of range (matching prior {@code getValueMeta()} semantics).
+   *
+   * @param metas the immutable metadata snapshot captured at comparison start
+   * @param index the field index to retrieve
+   * @return non-null {@link ValueMetaInterface} at {@code index}
+   */
+  private static ValueMetaInterface requireValueMeta( ValueMetaInterface[] metas, int index ) {
+    if ( index >= 0 && index < metas.length ) {
+      ValueMetaInterface meta = metas[ index ];
+      if ( meta != null ) {
+        return meta;
+      }
+    }
+    return Objects.requireNonNull( null, () -> "No value metadata at index " + index );
+  }
+
   @Override
   public boolean equals( Object[] rowData1, Object[] rowData2, int[] fieldnrs ) throws KettleValueException {
-    lock.readLock().lock();
-    try {
-      for ( int fieldnr : fieldnrs ) {
-        ValueMetaInterface valueMeta = getValueMeta( fieldnr );
+    ValueMetaInterface[] metas = valueMetaArray.get();
+    for ( int fieldnr : fieldnrs ) {
+      ValueMetaInterface valueMeta = requireValueMeta( metas, fieldnr );
 
-        int cmp = valueMeta.compare( rowData1[ fieldnr ], rowData2[ fieldnr ] );
-        if ( cmp != 0 ) {
-          return false;
-        }
+      int cmp = valueMeta.compare( rowData1[ fieldnr ], rowData2[ fieldnr ] );
+      if ( cmp != 0 ) {
+        return false;
       }
-
-      return true;
-    } finally {
-      lock.readLock().unlock();
     }
+
+    return true;
   }
 
   /**
@@ -960,21 +1001,17 @@ public class RowMeta implements RowMetaInterface {
   public int compare( Object[] rowData1, Object[] rowData2, int[] fieldnrs1, int[] fieldnrs2 )
     throws KettleValueException {
     int len = ( fieldnrs1.length < fieldnrs2.length ) ? fieldnrs1.length : fieldnrs2.length;
-    lock.readLock().lock();
-    try {
-      for ( int i = 0; i < len; i++ ) {
-        ValueMetaInterface valueMeta = getValueMeta( fieldnrs1[ i ] );
+    ValueMetaInterface[] metas = valueMetaArray.get();
+    for ( int i = 0; i < len; i++ ) {
+      ValueMetaInterface valueMeta = requireValueMeta( metas, fieldnrs1[ i ] );
 
-        int cmp = valueMeta.compare( rowData1[ fieldnrs1[ i ] ], rowData2[ fieldnrs2[ i ] ] );
-        if ( cmp != 0 ) {
-          return cmp;
-        }
+      int cmp = valueMeta.compare( rowData1[ fieldnrs1[ i ] ], rowData2[ fieldnrs2[ i ] ] );
+      if ( cmp != 0 ) {
+        return cmp;
       }
-
-      return 0;
-    } finally {
-      lock.readLock().unlock();
     }
+
+    return 0;
   }
 
   /**
@@ -993,22 +1030,26 @@ public class RowMeta implements RowMetaInterface {
   public int compare( Object[] rowData1, RowMetaInterface rowMeta2, Object[] rowData2, int[] fieldnrs1,
                       int[] fieldnrs2 ) throws KettleValueException {
     int len = ( fieldnrs1.length < fieldnrs2.length ) ? fieldnrs1.length : fieldnrs2.length;
-    lock.readLock().lock();
-    try {
-      for ( int i = 0; i < len; i++ ) {
-        ValueMetaInterface valueMeta1 = getValueMeta( fieldnrs1[ i ] );
-        ValueMetaInterface valueMeta2 = rowMeta2.getValueMeta( fieldnrs2[ i ] );
-
-        int cmp = valueMeta1.compare( rowData1[ fieldnrs1[ i ] ], valueMeta2, rowData2[ fieldnrs2[ i ] ] );
-        if ( cmp != 0 ) {
-          return cmp;
-        }
-      }
-
-      return 0;
-    } finally {
-      lock.readLock().unlock();
+    ValueMetaInterface[] metas1 = valueMetaArray.get();
+    ValueMetaInterface[] metas2 = null;
+    if ( rowMeta2 == this ) {
+      metas2 = metas1;
+    } else if ( rowMeta2 instanceof RowMeta ) {
+      metas2 = ( (RowMeta) rowMeta2 ).valueMetaArray.get();
     }
+    for ( int i = 0; i < len; i++ ) {
+      ValueMetaInterface valueMeta1 = requireValueMeta( metas1, fieldnrs1[ i ] );
+      ValueMetaInterface valueMeta2 = ( metas2 != null )
+        ? requireValueMeta( metas2, fieldnrs2[ i ] )
+        : rowMeta2.getValueMeta( fieldnrs2[ i ] );
+
+      int cmp = valueMeta1.compare( rowData1[ fieldnrs1[ i ] ], valueMeta2, rowData2[ fieldnrs2[ i ] ] );
+      if ( cmp != 0 ) {
+        return cmp;
+      }
+    }
+
+    return 0;
   }
 
   /**
@@ -1022,21 +1063,15 @@ public class RowMeta implements RowMetaInterface {
    */
   @Override
   public int compare( Object[] rowData1, Object[] rowData2 ) throws KettleValueException {
-    lock.readLock().lock();
-    try {
-      for ( int i = 0; i < size(); i++ ) {
-        ValueMetaInterface valueMeta = getValueMeta( i );
-
-        int cmp = valueMeta.compare( rowData1[ i ], rowData2[ i ] );
-        if ( cmp != 0 ) {
-          return cmp;
-        }
+    ValueMetaInterface[] metas = valueMetaArray.get();
+    for ( int i = 0, len = metas.length; i < len; i++ ) {
+      int cmp = metas[ i ].compare( rowData1[ i ], rowData2[ i ] );
+      if ( cmp != 0 ) {
+        return cmp;
       }
-
-      return 0;
-    } finally {
-      lock.readLock().unlock();
     }
+
+    return 0;
   }
 
   /**
