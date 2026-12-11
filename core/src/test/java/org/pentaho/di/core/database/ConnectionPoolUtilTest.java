@@ -202,6 +202,16 @@ public class ConnectionPoolUtilTest implements Driver {
   }
 
   @Test
+  public void testConfigureDataSourceResolvesLegacySnowflakeDriver() throws KettleDatabaseException {
+    when( dbMeta.getDriverClass() ).thenReturn( LegacyDriverClassResolver.SNOWFLAKE_REMOVED_DRIVER_CLASS );
+
+    ConnectionPoolUtil.configureDataSource(
+      dataSource, dbMeta, "partId", INITIAL_SIZE, MAX_SIZE );
+
+    verify( dataSource ).setDriverClassName( LegacyDriverClassResolver.SNOWFLAKE_DRIVER_CLASS );
+  }
+
+  @Test
   public void testConfigureDataSourceWhenNoDatabaseInterface() throws KettleDatabaseException {
     when( dbMeta.getDatabaseInterface() ).thenReturn( null );
     ConnectionPoolUtil.configureDataSource(

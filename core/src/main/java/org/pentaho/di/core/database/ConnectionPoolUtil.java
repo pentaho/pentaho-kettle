@@ -152,7 +152,7 @@ public class ConnectionPoolUtil {
     // add url/driver class
     String url = databaseMeta.environmentSubstitute( databaseMeta.getURL( partitionId ) );
     ds.setUrl( url );
-    String clazz = databaseMeta.getDriverClass();
+    String clazz = LegacyDriverClassResolver.resolve( databaseMeta.getDriverClass() );
     if ( databaseMeta.getDatabaseInterface() != null ) {
       ds.setDriverClassLoader( databaseMeta.getDatabaseInterface().getClass().getClassLoader() );
     }
@@ -312,6 +312,7 @@ public class ConnectionPoolUtil {
       log.logBasic( BaseMessages.getString( PKG, "Database.CreatingConnectionPool", databaseMeta.getName() ) );
     }
 
+    LegacyDriverClassResolver.resolve( databaseMeta.getDriverClass(), databaseMeta.getName(), log );
     BasicDataSource ds = new BasicDataSource();
     configureDataSource( ds, databaseMeta, partitionId, initialSize, maximumSize );
     // check if datasource is valid
