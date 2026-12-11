@@ -27,19 +27,19 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-public class PdiContentProviderProjectTest {
-
-  private static final String PROJECT_DIR = "/projects/demo";
+public class PdiContentProviderUserSetVariablesTest {
 
   private final List<VariableSpace> metadataParents = new ArrayList<>();
+  private final List<TransMeta> transMetas = new ArrayList<>();
   private FileObject transformation;
 
   @Before
@@ -56,34 +56,41 @@ public class PdiContentProviderProjectTest {
   }
 
   @Test
-  public void getVariablesLoadsMetadataInProjectContextAndHidesProjectDirectory() {
+  public void getVariablesSetsUserSetVariablesBeforeAndAfterLoad() {
     Map<String, String> variables;
     try ( MockedConstruction<TransMeta> ignored = mockTransMetaConstruction() ) {
-      variables = new PdiContentProvider().getVariables( (Object) transformation, PROJECT_DIR );
+      variables = new PdiContentProvider().getVariables( (Object) transformation,
+        Map.of( "userVar", "/user/value", "blankVar", "" ) );
     }
 
     assertEquals( 1, metadataParents.size() );
-    assertEquals( PROJECT_DIR, metadataParents.get( 0 ).getVariable( "projectDir" ) );
+    assertEquals( "/user/value", metadataParents.get( 0 ).getVariable( "userVar" ) );
+    assertNull( metadataParents.get( 0 ).getVariable( "blankVar" ) );
+    verify( transMetas.get( 0 ) ).setVariable( "userVar", "/user/value" );
+    verify( transMetas.get( 0 ), never() ).setVariable( "blankVar", "" );
     assertTrue( variables.containsKey( "VariableTest" ) );
-    assertFalse( variables.containsKey( "projectDir" ) );
+    assertTrue( variables.containsKey( "userVar" ) );
   }
 
   @Test
-  public void getVariablesWithoutProjectLoadsMetadataOutsideProjectContext() {
+  public void getVariablesWithoutUserSetVariablesSetsNoVariable() {
     try ( MockedConstruction<TransMeta> ignored = mockTransMetaConstruction() ) {
       new PdiContentProvider().getVariables( (Object) transformation );
     }
 
     assertEquals( 1, metadataParents.size() );
-    assertNull( metadataParents.get( 0 ).getVariable( "projectDir" ) );
+    assertNull( metadataParents.get( 0 ).getVariable( "userVar" ) );
+    verify( transMetas.get( 0 ), never() ).setVariable( org.mockito.ArgumentMatchers.anyString(),
+      org.mockito.ArgumentMatchers.anyString() );
   }
 
   private MockedConstruction<TransMeta> mockTransMetaConstruction() {
     return mockConstruction( TransMeta.class, ( transMeta, context ) -> {
       VariableSpace parent = (VariableSpace) context.arguments().get( 3 );
       metadataParents.add( parent );
+      transMetas.add( transMeta );
       when( transMeta.listVariables() ).thenReturn( new String[ 0 ] );
-      when( transMeta.getUsedVariables() ).thenReturn( List.of( "projectDir", "VariableTest" ) );
+      when( transMeta.getUsedVariables() ).thenReturn( List.of( "userVar", "VariableTest" ) );
     } );
   }
 }
