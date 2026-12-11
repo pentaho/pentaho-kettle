@@ -20,6 +20,7 @@ import org.pentaho.di.core.row.ValueMetaInterface;
 import org.pentaho.di.core.row.value.ValueMetaString;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -172,6 +173,56 @@ public class RowMetaConcurrencyTest {
       }
     }
     assertEquals( searchersAmount, metas.size() );
+  }
+
+  @Test
+  public void readersNeverObservePartiallyAppliedReplacement() throws Exception {
+    final List<ValueMetaInterface> listA = Arrays.<ValueMetaInterface>asList(
+      new ValueMetaString( "a1" ), new ValueMetaString( "a2" ), new ValueMetaString( "a3" ) );
+    final List<ValueMetaInterface> listB = Arrays.<ValueMetaInterface>asList(
+      new ValueMetaString( "b1" ), new ValueMetaString( "b2" ), new ValueMetaString( "b3" ),
+      new ValueMetaString( "b4" ), new ValueMetaString( "b5" ) );
+
+    final RowMeta rowMeta = new RowMeta();
+    rowMeta.setValueMetaList( listA );
+    final String metaStrA = rowMeta.toStringMeta();
+    rowMeta.setValueMetaList( listB );
+    final String metaStrB = rowMeta.toStringMeta();
+    rowMeta.setValueMetaList( listA );
+
+    final AtomicBoolean condition = new AtomicBoolean( true );
+
+    List<Callable<Object>> writers = new ArrayList<>();
+    for ( int i = 0; i < 2; i++ ) {
+      writers.add( new StopOnErrorCallable<Object>( condition ) {
+        @Override
+        Object doCall() {
+          for ( int j = 0; j < 2000 && condition.get(); j++ ) {
+            rowMeta.setValueMetaList( ( j & 1 ) == 0 ? listA : listB );
+          }
+          return null;
+        }
+      } );
+    }
+
+    List<Callable<Object>> readers = new ArrayList<>();
+    for ( int i = 0; i < 6; i++ ) {
+      readers.add( new StopOnErrorCallable<Object>( condition ) {
+        @Override
+        Object doCall() {
+          while ( condition.get() ) {
+            List<ValueMetaInterface> seen = rowMeta.getValueMetaList();
+            assertTrue( "Observed partial list: " + seen, seen.equals( listA ) || seen.equals( listB ) );
+            String metaStr = rowMeta.toStringMeta();
+            assertTrue( "Observed partial toStringMeta: " + metaStr,
+              metaStr.equals( metaStrA ) || metaStr.equals( metaStrB ) );
+          }
+          return null;
+        }
+      } );
+    }
+
+    ConcurrencyTestRunner.runAndCheckNoExceptionRaised( writers, readers, condition );
   }
 
 

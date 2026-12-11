@@ -34,10 +34,15 @@ import org.pentaho.di.junit.rules.RestorePDIEnvironment;
 import org.w3c.dom.Document;
 
 import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.RandomAccess;
+import java.util.function.Consumer;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -45,7 +50,10 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
 
 public class RowMetaTest {
   @ClassRule public static RestorePDIEnvironment env = new RestorePDIEnvironment();
@@ -365,25 +373,25 @@ public class RowMetaTest {
     newRowMeta.addValueMeta( charly );
     newRowMeta.addValueMeta( dup );
     newRowMeta.addValueMeta( bin );
-    List<Integer> list = newRowMeta.getOrCreateValuesThatNeedRealClone( newRowMeta.valueMetaList );
+    List<Integer> list = newRowMeta.getOrCreateValuesThatNeedRealClone();
     assertEquals( 3, list.size() ); // Should be charly, dup and bin
     assertTrue( list.contains( 3 ) ); // charly
     assertTrue( list.contains( 4 ) ); // dup
     assertTrue( list.contains( 5 ) ); // bin
     newRowMeta.addValueMeta( charly ); // should have nulled the newRowMeta.needRealClone
     assertNull( newRowMeta.needRealClone ); // null because of the new add
-    list = newRowMeta.getOrCreateValuesThatNeedRealClone( newRowMeta.valueMetaList );
+    list = newRowMeta.getOrCreateValuesThatNeedRealClone();
     assertNotNull( newRowMeta.needRealClone );
     assertEquals( 4, list.size() ); // Should still be charly, dup, bin, charly_1
     newRowMeta.addValueMeta( bin ); // add new binary, should null out needRealClone again
     assertNull( newRowMeta.needRealClone ); // null because of the new add
-    list = newRowMeta.getOrCreateValuesThatNeedRealClone( newRowMeta.valueMetaList );
+    list = newRowMeta.getOrCreateValuesThatNeedRealClone();
     assertNotNull( newRowMeta.needRealClone );
     assertEquals( 5, list.size() ); // Should be charly, dup and bin, charly_1, bin_1
 
     newRowMeta.addValueMeta( string ); // add new string, should null out needRealClone again
     assertNull( newRowMeta.needRealClone ); // null because of the new add
-    list = newRowMeta.getOrCreateValuesThatNeedRealClone( newRowMeta.valueMetaList );
+    list = newRowMeta.getOrCreateValuesThatNeedRealClone();
     assertNotNull( newRowMeta.needRealClone );
     assertEquals( 5, list
       .size() ); // Should still only be charly, dup and bin, charly_1, bin_1 - adding a string doesn't change of result
@@ -512,6 +520,284 @@ public class RowMetaTest {
     assertEquals( 2, rm.size() );
     assertEquals( 2, rm.getValueMetaList().size() );
     assertEquals( "s", rm.getValueMeta( 0 ).getName() );
+  }
+
+  @Test
+  public void testSetValueMetaListWithNullElementKeepsViewsConsistent() {
+    RowMeta rm = new RowMeta();
+    rm.addValueMeta( new ValueMetaString( "a" ) );
+    ValueMetaInterface x = new ValueMetaString( "x" );
+    ValueMetaInterface y = new ValueMetaString( "y" );
+
+    try {
+      rm.setValueMetaList( Arrays.asList( x, null, y ) );
+      fail( "Expected NullPointerException for null element" );
+    } catch ( NullPointerException expected ) {
+      // expected
+    }
+
+    assertEquals( 3, rm.size() );
+    assertEquals( Arrays.asList( x, null, y ), rm.getValueMetaList() );
+    assertSame( x, rm.getValueMeta( 0 ) );
+    assertNull( rm.getValueMeta( 1 ) );
+    assertSame( y, rm.getValueMeta( 2 ) );
+    assertEquals( 0, rm.indexOfValue( "x" ) );
+  }
+
+  @Test
+  public void testAddValueMetaCacheFailureKeepsViewsConsistent() {
+    RowMeta rm = new RowMeta();
+    rm.addValueMeta( new ValueMetaString( "a" ) );
+    ValueMetaInterface bad = mock( ValueMetaInterface.class );
+    when( bad.getName() ).thenReturn( "b" ).thenThrow( new IllegalStateException( "boom" ) );
+
+    try {
+      rm.addValueMeta( bad );
+      fail( "Expected IllegalStateException" );
+    } catch ( IllegalStateException expected ) {
+      // expected
+    }
+
+    assertEquals( 2, rm.size() );
+    assertEquals( 2, rm.getValueMetaList().size() );
+    assertSame( bad, rm.getValueMeta( 1 ) );
+    assertEquals( 0, rm.indexOfValue( "a" ) );
+  }
+
+  @Test
+  public void testAddValueMetaAtIndexCacheFailureKeepsViewsConsistent() {
+    RowMeta rm = new RowMeta();
+    ValueMetaInterface a = new ValueMetaString( "a" );
+    ValueMetaInterface bad = mock( ValueMetaInterface.class );
+    // 1st call: findAndCompare on initial add; 2nd call: storeMapping on initial add;
+    // 3rd call: updateFrom after insert at index 0 -> throws
+    when( bad.getName() ).thenReturn( "b" ).thenReturn( "b" ).thenThrow( new IllegalStateException( "boom" ) );
+    rm.addValueMeta( a );
+    rm.addValueMeta( bad );
+
+    ValueMetaInterface c = new ValueMetaString( "c" );
+    try {
+      rm.addValueMeta( 0, c );
+      fail( "Expected IllegalStateException" );
+    } catch ( IllegalStateException expected ) {
+      // expected
+    }
+
+    assertEquals( 3, rm.size() );
+    List<ValueMetaInterface> list = rm.getValueMetaList();
+    assertEquals( Arrays.asList( c, a, bad ), list );
+    for ( int i = 0; i < list.size(); i++ ) {
+      assertSame( list.get( i ), rm.getValueMeta( i ) );
+    }
+    assertEquals( 0, rm.indexOfValue( "c" ) );
+    assertEquals( 1, rm.indexOfValue( "a" ) );
+  }
+
+  @Test
+  public void testRemoveValueMetaCacheFailureKeepsViewsConsistent() {
+    RowMeta rm = new RowMeta();
+    ValueMetaInterface a = new ValueMetaString( "a" );
+    ValueMetaInterface bad = mock( ValueMetaInterface.class );
+    ValueMetaInterface d = new ValueMetaString( "d" );
+    when( bad.getName() ).thenReturn( "b" ).thenReturn( "b" ).thenThrow( new IllegalStateException( "boom" ) );
+    rm.addValueMeta( a );
+    rm.addValueMeta( bad );
+    rm.addValueMeta( d );
+
+    try {
+      rm.removeValueMeta( 0 );
+      fail( "Expected IllegalStateException" );
+    } catch ( IllegalStateException expected ) {
+      // expected
+    }
+
+    assertEquals( 2, rm.size() );
+    assertEquals( Arrays.asList( bad, d ), rm.getValueMetaList() );
+    assertSame( bad, rm.getValueMeta( 0 ) );
+    assertSame( d, rm.getValueMeta( 1 ) );
+  }
+
+  @Test
+  public void testSetValueMetaCacheFailureKeepsViewsConsistent() {
+    RowMeta rm = new RowMeta();
+    rm.addValueMeta( new ValueMetaString( "a" ) );
+    ValueMetaInterface bad = mock( ValueMetaInterface.class );
+    // 1st call: indexOfValue duplicate check; 2nd call: replaceMapping -> throws
+    when( bad.getName() ).thenReturn( "b" ).thenThrow( new IllegalStateException( "boom" ) );
+
+    try {
+      rm.setValueMeta( 0, bad );
+      fail( "Expected IllegalStateException" );
+    } catch ( IllegalStateException expected ) {
+      // expected
+    }
+
+    assertEquals( 1, rm.size() );
+    assertEquals( 1, rm.getValueMetaList().size() );
+    assertSame( bad, rm.getValueMeta( 0 ) );
+    assertSame( bad, rm.getValueMetaList().get( 0 ) );
+  }
+
+  @Test
+  public void testOutOfRangeMutatorsThrowAndLeaveStateUnchanged() {
+    RowMeta rm = new RowMeta();
+    ValueMetaInterface a = new ValueMetaString( "a" );
+    ValueMetaInterface b = new ValueMetaString( "b" );
+    ValueMetaInterface extra = new ValueMetaString( "extra" );
+    rm.addValueMeta( a );
+    rm.addValueMeta( b );
+
+    try {
+      rm.addValueMeta( 3, extra );
+      fail( "Expected IndexOutOfBoundsException" );
+    } catch ( IndexOutOfBoundsException expected ) {
+      // expected
+    }
+    try {
+      rm.addValueMeta( -1, extra );
+      fail( "Expected IndexOutOfBoundsException" );
+    } catch ( IndexOutOfBoundsException expected ) {
+      // expected
+    }
+    try {
+      rm.setValueMeta( 2, extra );
+      fail( "Expected IndexOutOfBoundsException" );
+    } catch ( IndexOutOfBoundsException expected ) {
+      // expected
+    }
+    try {
+      rm.removeValueMeta( 2 );
+      fail( "Expected IndexOutOfBoundsException" );
+    } catch ( IndexOutOfBoundsException expected ) {
+      // expected
+    }
+
+    assertAllViewsAgree( rm );
+    assertEquals( 2, rm.size() );
+    assertEquals( 0, rm.indexOfValue( "a" ) );
+    assertEquals( 1, rm.indexOfValue( "b" ) );
+
+    // Appending at index == size() is valid
+    rm.addValueMeta( 2, extra );
+    assertAllViewsAgree( rm );
+    assertEquals( 3, rm.size() );
+    assertSame( extra, rm.getValueMeta( 2 ) );
+  }
+
+  @Test
+  public void testGetValueMetaListIsUnmodifiableSnapshot() {
+    RowMeta rm = new RowMeta();
+    rm.addValueMeta( new ValueMetaString( "a" ) );
+    List<ValueMetaInterface> snapshot = rm.getValueMetaList();
+    assertTrue( snapshot instanceof RandomAccess );
+
+    try {
+      snapshot.add( new ValueMetaString( "x" ) );
+      fail( "Expected UnsupportedOperationException" );
+    } catch ( UnsupportedOperationException expected ) {
+      // expected
+    }
+    try {
+      snapshot.set( 0, new ValueMetaString( "x" ) );
+      fail( "Expected UnsupportedOperationException" );
+    } catch ( UnsupportedOperationException expected ) {
+      // expected
+    }
+    try {
+      snapshot.remove( 0 );
+      fail( "Expected UnsupportedOperationException" );
+    } catch ( UnsupportedOperationException expected ) {
+      // expected
+    }
+
+    rm.addValueMeta( new ValueMetaString( "z" ) );
+    assertEquals( 1, snapshot.size() );
+    assertEquals( 2, rm.size() );
+  }
+
+  @Test
+  public void testAllViewsAgreeAfterEveryMutator() throws Exception {
+    RowMeta rm = new RowMeta();
+    assertAllViewsAgree( rm );
+
+    rm.addValueMeta( new ValueMetaString( "a" ) );
+    assertAllViewsAgree( rm );
+
+    rm.addValueMeta( 0, new ValueMetaString( "b" ) );
+    assertAllViewsAgree( rm );
+
+    // Duplicate name triggers rename
+    rm.addValueMeta( 1, new ValueMetaString( "a" ) );
+    assertAllViewsAgree( rm );
+    assertEquals( "a_1", rm.getValueMeta( 1 ).getName() );
+
+    // Replace with duplicate name triggers rename
+    rm.setValueMeta( 0, new ValueMetaString( "a" ) );
+    assertAllViewsAgree( rm );
+    assertEquals( "a_2", rm.getValueMeta( 0 ).getName() );
+
+    rm.removeValueMeta( 1 );
+    assertAllViewsAgree( rm );
+
+    rm.removeValueMeta( "a_2" );
+    assertAllViewsAgree( rm );
+
+    RowMeta other = new RowMeta();
+    other.addValueMeta( new ValueMetaString( "a" ) );
+    other.addValueMeta( new ValueMetaInteger( "n" ) );
+    rm.mergeRowMeta( other );
+    assertAllViewsAgree( rm );
+
+    rm.setValueMetaList( Arrays.asList( new ValueMetaString( "p" ), new ValueMetaInteger( "q" ) ) );
+    assertAllViewsAgree( rm );
+
+    rm.clear();
+    assertAllViewsAgree( rm );
+    assertTrue( rm.isEmpty() );
+  }
+
+  @Test
+  public void testRowMetaCacheFindAndCompareTreatsOutOfRangeIndexAsMiss() {
+    RowMeta.RowMetaCache cache = new RowMeta.RowMetaCache();
+    cache.storeMapping( "a", 5 );
+    cache.storeMapping( "neg", -1 );
+    ValueMetaInterface[] metas = new ValueMetaInterface[] { new ValueMetaString( "a" ), new ValueMetaString( "b" ) };
+
+    assertNull( cache.findAndCompare( "a", metas ) );
+    assertFalse( cache.mapping.containsKey( "a" ) );
+    assertNull( cache.findAndCompare( "neg", metas ) );
+    assertFalse( cache.mapping.containsKey( "neg" ) );
+  }
+
+  @Test
+  public void testPublishRequiresWriteLock() throws Exception {
+    RowMeta rm = new RowMeta();
+    rm.addValueMeta( new ValueMetaString( "a" ) );
+    Method publish = RowMeta.class.getDeclaredMethod( "publish", ValueMetaInterface[].class, Consumer.class );
+    publish.setAccessible( true );
+    Consumer<ValueMetaInterface[]> noop = metas -> { };
+
+    try {
+      publish.invoke( rm, new ValueMetaInterface[ 0 ], noop );
+      fail( "Expected IllegalMonitorStateException" );
+    } catch ( InvocationTargetException e ) {
+      assertTrue( e.getCause() instanceof IllegalMonitorStateException );
+    }
+
+    assertEquals( 1, rm.size() );
+    assertEquals( "a", rm.getValueMeta( 0 ).getName() );
+  }
+
+  private static void assertAllViewsAgree( RowMeta rm ) {
+    List<ValueMetaInterface> list = rm.getValueMetaList();
+    assertEquals( list.size(), rm.size() );
+    assertEquals( list.isEmpty(), rm.isEmpty() );
+    for ( int i = 0; i < list.size(); i++ ) {
+      ValueMetaInterface expected = list.get( i );
+      assertSame( expected, rm.getValueMeta( i ) );
+      assertEquals( i, rm.indexOfValue( expected.getName() ) );
+      assertSame( expected, rm.searchValueMeta( expected.getName() ) );
+    }
   }
 
   private void fillRowMeta() {
