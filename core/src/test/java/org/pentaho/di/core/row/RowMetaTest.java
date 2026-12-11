@@ -42,6 +42,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.RandomAccess;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import static org.junit.Assert.assertEquals;
@@ -786,6 +790,31 @@ public class RowMetaTest {
 
     assertEquals( 1, rm.size() );
     assertEquals( "a", rm.getValueMeta( 0 ).getName() );
+  }
+
+  @Test
+  public void testCloneRowReleasesWriteLockWhenRealCloneScanFails() throws Exception {
+    RowMeta rm = new RowMeta();
+    ValueMetaInterface bad = mock( ValueMetaInterface.class );
+    when( bad.getName() ).thenReturn( "bad" );
+    when( bad.requiresRealClone() ).thenThrow( new IllegalStateException( "boom" ) );
+    rm.addValueMeta( bad );
+
+    try {
+      rm.cloneRow( new Object[] { "v" } );
+      fail( "Expected IllegalStateException" );
+    } catch ( IllegalStateException expected ) {
+      // expected
+    }
+
+    ExecutorService exec = Executors.newSingleThreadExecutor();
+    try {
+      Future<?> future = exec.submit( () -> rm.addValueMeta( new ValueMetaString( "ok" ) ) );
+      future.get( 2, TimeUnit.SECONDS );
+    } finally {
+      exec.shutdownNow();
+    }
+    assertEquals( 2, rm.size() );
   }
 
   private static void assertAllViewsAgree( RowMeta rm ) {

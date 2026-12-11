@@ -494,8 +494,8 @@ public class RowMeta implements RowMetaInterface {
   @Override
   public Object[] cloneRow( Object[] objects, Object[] newObjects ) throws KettleValueException {
     lock.writeLock().lock();
-    List<Integer> list = getOrCreateValuesThatNeedRealClone();
     try {
+      List<Integer> list = getOrCreateValuesThatNeedRealClone();
       ValueMetaInterface[] metas = valueMetaArray.get();
       for ( Integer i : list ) {
         ValueMetaInterface valueMeta = metas[ i ];
