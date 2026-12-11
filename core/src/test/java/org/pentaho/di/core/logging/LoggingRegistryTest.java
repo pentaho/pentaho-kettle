@@ -31,6 +31,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.Matchers.lessThan;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -426,6 +427,246 @@ public class LoggingRegistryTest {
         loggingRegistry.getPurgeTimerCount() >= 1 );
     } finally {
       loggingRegistry.setPurgeTimeout( 60000 );
+      loggingRegistry.reset();
+    }
+  }
+
+  @Test
+  public void testPurgeDoesNotDoubleSubtractActiveChannelsBelowMaxSize() {
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 100 );
+    loggingRegistry.reset();
+
+    // 20 active buffered channels + 85 removable channels = 105 (> maxSize 100).
+    // Target is max(0.9 * 100, 1.1 * 20) = 90 -> should purge 15 removable entries.
+    populateLoggingRegistry( 20, loggingRegistry, true, true );
+    populateLoggingRegistry( 85, loggingRegistry, true, false );
+
+    loggingRegistry.invokePurge();
+
+    assertEquals( "Active buffered channels must remain protected",
+      20, loggingRegistry.getLogChannelFileWriterBufferIds().size() );
+    assertThat( "Registry map should drop to <= 90% of maxSize instead of stalling on double-subtracted cutCount",
+      loggingRegistry.getRegistryMapSize(), lessThanOrEqualTo( 90 ) );
+    assertTrue( "Expected at least 15 removable entries purged, got " + loggingRegistry.getPurgedObjectCount(),
+      loggingRegistry.getPurgedObjectCount() >= 15 );
+  }
+
+  @Test
+  public void testPurgeDoesNotDoubleSubtractActiveChannelsAboveMaxSize() {
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 100 );
+    loggingRegistry.reset();
+
+    // 100 active buffered channels + 100 removable channels = 200.
+    // Target is max(0.9 * 100, 1.1 * 100) = 110 -> should purge 90 removable entries.
+    populateLoggingRegistry( 100, loggingRegistry, true, true );
+    populateLoggingRegistry( 100, loggingRegistry, true, false );
+
+    loggingRegistry.invokePurge();
+
+    assertEquals( "Active buffered channels must remain protected",
+      100, loggingRegistry.getLogChannelFileWriterBufferIds().size() );
+    assertThat( "Registry map should drop to <= 110% of active channels instead of stalling near 210%",
+      loggingRegistry.getRegistryMapSize(), lessThanOrEqualTo( 110 ) );
+    assertTrue( "Expected at least 90 removable entries purged, got " + loggingRegistry.getPurgedObjectCount(),
+      loggingRegistry.getPurgedObjectCount() >= 90 );
+  }
+
+  @Test
+  public void testPurgeSustainedChurnKeepsMapBoundedWithActiveBuffers() {
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 100 );
+    loggingRegistry.reset();
+
+    // 30 active buffered channels remain open while jobs/transformations run repeatedly.
+    populateLoggingRegistry( 30, loggingRegistry, true, true );
+
+    for ( int cycle = 0; cycle < 20; cycle++ ) {
+      populateLoggingRegistry( 15, loggingRegistry, true, false );
+      loggingRegistry.invokePurge();
+    }
+
+    assertThat( "Sustained churn with active buffers must stay bounded at <= 90% of maxSize",
+      loggingRegistry.getRegistryMapSize(), lessThanOrEqualTo( 90 ) );
+  }
+
+  @Test
+  public void testRemoveOrphansPrunesPurgedChildrenFromSurvivingParent() {
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 10 );
+    loggingRegistry.reset();
+
+    // Long-lived non-purgeable parent (e.g., Carte/Server root channel)
+    SimpleLoggingObject parent = new SimpleLoggingObject( "carte-root", LoggingObjectType.CARTE, null );
+    String parentId = loggingRegistry.registerLoggingSource( parent, false );
+    LoggingObjectInterface registeredParent = loggingRegistry.getLoggingObject( parentId );
+
+    for ( int i = 0; i < 50; i++ ) {
+      SimpleLoggingObject child = new SimpleLoggingObject( "job-" + i, LoggingObjectType.JOB, registeredParent );
+      loggingRegistry.registerLoggingSource( child, true );
+    }
+
+    loggingRegistry.invokePurge();
+
+    assertThat( "Registry map should be trimmed below maxSize",
+      loggingRegistry.getRegistryMapSize(), lessThanOrEqualTo( 10 ) );
+
+    List<String> trackedChildren = loggingRegistry.dumpChildren().get( parentId );
+    assertNotNull( "Surviving parent should still have children entry for remaining live children", trackedChildren );
+    Map<String, LoggingObjectInterface> liveItems = loggingRegistry.dumpItems();
+    for ( String childId : trackedChildren ) {
+      assertTrue( "childrenMap retained purged child ID " + childId + " under surviving parent (size="
+        + trackedChildren.size() + ", liveMapSize=" + liveItems.size() + ")",
+        liveItems.containsKey( childId ) );
+    }
+  }
+
+  @Test
+  public void testRemoveOrphansPreservesAncestryForBufferedEventsUntilDiscarded() {
+    KettleLogStore.init();
+    LoggingBuffer appender = KettleLogStore.getAppender();
+    appender.clear();
+
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 10 );
+    loggingRegistry.reset();
+
+    try {
+      SimpleLoggingObject parent = new SimpleLoggingObject( "carte-parent", LoggingObjectType.CARTE, null );
+      String parentId = loggingRegistry.registerLoggingSource( parent, false );
+      LoggingObjectInterface registeredParent = loggingRegistry.getLoggingObject( parentId );
+
+      SimpleLoggingObject child = new SimpleLoggingObject( "child-job", LoggingObjectType.JOB, registeredParent );
+      String childId = loggingRegistry.registerLoggingSource( child, true );
+      LoggingObjectInterface registeredChild = loggingRegistry.getLoggingObject( childId );
+
+      SimpleLoggingObject grandChild =
+        new SimpleLoggingObject( "grandchild-trans", LoggingObjectType.TRANS, registeredChild );
+      String grandChildId = loggingRegistry.registerLoggingSource( grandChild, true );
+
+      // Also create an unbuffered purged subtree to cover containsAny() returning false
+      SimpleLoggingObject deadChild = new SimpleLoggingObject( "dead-child-job", LoggingObjectType.JOB, registeredParent );
+      String deadChildId = loggingRegistry.registerLoggingSource( deadChild, true );
+      LoggingObjectInterface registeredDeadChild = loggingRegistry.getLoggingObject( deadChildId );
+      SimpleLoggingObject deadGrandChild =
+        new SimpleLoggingObject( "dead-grandchild-trans", LoggingObjectType.TRANS, registeredDeadChild );
+      loggingRegistry.registerLoggingSource( deadGrandChild, true );
+
+      // Buffer an event only on grandchild (not on intermediate child) so ancestor propagation is exercised
+      KettleLoggingEvent grandChildEvent = new KettleLoggingEvent();
+      grandChildEvent.setMessage( new LogMessage( "grandchild-buffered-line", grandChildId, LogLevel.BASIC ) );
+      appender.addLogggingEvent( grandChildEvent );
+
+      // Register enough additional entries to trigger purge of child, grandchild, and dead subtree from map
+      populateLoggingRegistry( 30, loggingRegistry, true, false );
+      loggingRegistry.invokePurge();
+
+      assertNull( "Child should have been purged from registry map", loggingRegistry.getLoggingObject( childId ) );
+      assertNull( "Grandchild should have been purged from registry map",
+        loggingRegistry.getLoggingObject( grandChildId ) );
+      assertFalse( "Unbuffered purged subtree should be pruned from childrenMap",
+        loggingRegistry.dumpChildren().containsKey( deadChildId ) );
+
+      // Parent-channel retrieval must still reach buffered events from purged grandchild via propagated child ancestry
+      String parentLog = appender.getBuffer( parentId, false ).toString();
+      assertTrue( "Parent log retrieval must still include buffered grandchild event",
+        parentLog.contains( "grandchild-buffered-line" ) );
+
+      // Discarding lines via parent must remove buffered events and allow orphan pruning
+      KettleLogStore.discardLines( parentId, false );
+
+      String afterDiscard = appender.getBuffer( parentId, false ).toString();
+      assertFalse( "Grandchild buffered event should be discarded via parent",
+        afterDiscard.contains( "grandchild-buffered-line" ) );
+      assertFalse( "Child should no longer be retained in childrenMap after discard",
+        loggingRegistry.dumpChildren().containsKey( childId ) );
+      assertNull( "Parent should have no orphaned children left in childrenMap after discard",
+        loggingRegistry.dumpChildren().get( parentId ) );
+    } finally {
+      appender.clear();
+      loggingRegistry.reset();
+    }
+  }
+
+  @Test
+  public void testLogChannelFirstEventAfterPurgeRemainsReachableFromParentAndDiscardable() {
+    KettleLogStore.init();
+    LoggingBuffer appender = KettleLogStore.getAppender();
+    appender.clear();
+
+    LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
+    loggingRegistry.updateFromProperties();
+    loggingRegistry.schedulePurgeTimer();
+    loggingRegistry.setMaxSize( 10 );
+    loggingRegistry.reset();
+
+    try {
+      SimpleLoggingObject parent = new SimpleLoggingObject( "carte-parent-live", LoggingObjectType.CARTE, null );
+      String parentId = loggingRegistry.registerLoggingSource( parent, false );
+      LoggingObjectInterface registeredParent = loggingRegistry.getLoggingObject( parentId );
+
+      SimpleLoggingObject child = new SimpleLoggingObject( "quiet-child-job", LoggingObjectType.JOB, registeredParent );
+      LogChannel childLogChannel = new LogChannel( child, registeredParent );
+      LoggingObjectInterface registeredChild = loggingRegistry.getLoggingObject( childLogChannel.getLogChannelId() );
+
+      SimpleLoggingObject grandChild =
+        new SimpleLoggingObject( "quiet-grandchild-trans", LoggingObjectType.TRANS, registeredChild );
+      LogChannel grandChildLogChannel = new LogChannel( grandChild, registeredChild );
+      String childId = childLogChannel.getLogChannelId();
+      String grandChildId = grandChildLogChannel.getLogChannelId();
+
+      // Purge child and grandchild BEFORE either emits any log event
+      populateLoggingRegistry( 30, loggingRegistry, true, false );
+      loggingRegistry.invokePurge();
+
+      assertNull( "Child should have been purged from registry map", loggingRegistry.getLoggingObject( childId ) );
+      assertNull( "Grandchild should have been purged from registry map",
+        loggingRegistry.getLoggingObject( grandChildId ) );
+
+      // Now the still-running grandchild emits its very first log event using its cached LogChannel
+      grandChildLogChannel.logBasic( "late-grandchild-event-after-purge" );
+      // A second late event must not duplicate parent-child links
+      grandChildLogChannel.logBasic( "second-late-grandchild-event" );
+
+      // Parent-channel log retrieval must include the late events
+      String parentLog = appender.getBuffer( parentId, false ).toString();
+      assertTrue( "Parent log retrieval must include late event emitted after registry purge",
+        parentLog.contains( "late-grandchild-event-after-purge" ) );
+      assertTrue( "Parent log retrieval must include second late event",
+        parentLog.contains( "second-late-grandchild-event" ) );
+
+      // Another purge cycle must keep the restored ancestry while the buffered event exists
+      populateLoggingRegistry( 15, loggingRegistry, true, false );
+      loggingRegistry.invokePurge();
+      assertTrue( "Restored ancestry must survive subsequent purge while buffered event exists",
+        appender.getBuffer( parentId, false ).toString().contains( "late-grandchild-event-after-purge" ) );
+
+      // Discarding via parent must remove the late buffered event and prune the restored ancestry
+      KettleLogStore.discardLines( parentId, false );
+      assertFalse( "Late buffered event must be discarded via parent",
+        appender.getBuffer( parentId, false ).toString().contains( "late-grandchild-event-after-purge" ) );
+      assertFalse( "Child ancestry should be pruned after discard",
+        loggingRegistry.dumpChildren().containsKey( childId ) );
+      assertNull( "Parent should have no orphaned children left after discard",
+        loggingRegistry.dumpChildren().get( parentId ) );
+
+      // Emitting after the root parent itself has been discarded must not resurrect dead ancestry
+      grandChildLogChannel.logBasic( "event-after-parent-discarded" );
+      assertFalse( "Dead root ancestry must not be resurrected after parent removal",
+        loggingRegistry.dumpChildren().containsKey( parentId ) );
+    } finally {
+      appender.clear();
       loggingRegistry.reset();
     }
   }

@@ -296,6 +296,22 @@ public class LoggingBuffer {
     }
   }
 
+  /**
+   * Returns the set of log channel IDs that currently have at least one event in this buffer.
+   *
+   * @return set of log channel IDs currently present in this buffer
+   */
+  public Set<String> getBufferedChannelIds() {
+    Set<String> channelIds = new HashSet<>();
+    for ( BufferLine line : buffer.values() ) {
+      String channelId = getLogChId( line );
+      if ( channelId != null ) {
+        channelIds.add( channelId );
+      }
+    }
+    return channelIds;
+  }
+
   public int size() {
     return buffer.size();
   }
