@@ -200,7 +200,7 @@ public class SpoonTransformationDelegate extends SpoonDelegate {
 
         tabEntry =
             new TabMapEntry( tabItem, transMeta.getFilename(), transMeta.getName(), transMeta.getRepositoryDirectory(),
-                versionLabel, transGraph, ObjectType.TRANSFORMATION_GRAPH, transMeta.getVariable( Spoon.CONNECTION ) );
+                versionLabel, transGraph, ObjectType.TRANSFORMATION_GRAPH );
         tabEntry.setShowingLocation( showLocation );
 
         spoon.delegates.tabs.addTab( tabEntry );

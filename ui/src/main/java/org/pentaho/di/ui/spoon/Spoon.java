@@ -2043,11 +2043,6 @@ public class Spoon extends ApplicationWindow implements AddUndoPositionInterface
       // read from a repository...
       //
       try {
-        String connection = getLastUsedConnection( lastUsedFile );
-        Variables variables = new Variables();
-        if ( connection != null ) {
-          variables.setVariable( CONNECTION, connection );
-        }
         loadLastUsedFile( lastUsedFile, rep == null ? null : rep.getName() );
         addMenuLast();
       } catch ( KettleException ke ) {
@@ -4960,7 +4955,6 @@ public class Spoon extends ApplicationWindow implements AddUndoPositionInterface
         // We are able to find the index of forward or backward slash set the folder to be the path before slash
         String folder = lastFileOpened.substring( 0, parentIndex );
         fileDialogOperation.setPath( folder );
-        fileDialogOperation.setConnection( null );
         fileDialogOperation.setProvider( lastFileOpenedProvider );
       } else {
         // We were unable to find the folder path from the last file opened. We will set the file open dialog to
@@ -4993,7 +4987,6 @@ public class Spoon extends ApplicationWindow implements AddUndoPositionInterface
         Variables variables = new Variables();
         // load globals
         variables.initializeVariablesFrom( null );
-        variables.setVariable( CONNECTION, fileDialogOperation.getConnection() );
         openFile( path, variables, importFile );
         lastFileOpened = path;
         props.setLastUsedLocalFile( path );
@@ -5093,16 +5086,10 @@ public class Spoon extends ApplicationWindow implements AddUndoPositionInterface
     } else {
       setFileOperationPathForNonRepositoryFile( fileDialogOperation, meta, export );
     }
-    if ( meta instanceof VariableSpace ) {
-      fileDialogOperation.setConnection( null );
-    }
     boolean saved = false;
     try {
       ExtensionPointHandler.callExtensionPoint( getLog(), KettleExtensionPoint.SpoonOpenSaveNew.id,
               fileDialogOperation );
-      if ( meta instanceof VariableSpace && fileDialogOperation.getConnection() != null ) {
-        ( (VariableSpace) meta ).setVariable( CONNECTION, fileDialogOperation.getConnection() );
-      }
       if ( !export && fileDialogOperation.getRepositoryObject() != null ) {
         saved = performRepoSave( meta, fileFilterType, fileDialogOperation );
       } else if ( fileDialogOperation.getPath() != null && fileDialogOperation.getFilename() != null ) {
@@ -5111,9 +5098,6 @@ public class Spoon extends ApplicationWindow implements AddUndoPositionInterface
         props.setLastUsedLocalFile( filename );
         lastFileOpenedConnection = null;
         lastFileOpenedProvider = fileDialogOperation.getProvider();
-        if ( lastFileOpenedConnection != null && meta instanceof VariableSpace ) {
-          ( (VariableSpace) meta ).setVariable( CONNECTION, lastFileOpenedConnection );
-        }
         saved = saveXMLFile( meta, filename, export );
       }
     } catch ( KettleException e ) {
@@ -5316,12 +5300,7 @@ public class Spoon extends ApplicationWindow implements AddUndoPositionInterface
       if ( !Utils.isEmpty( filename ) ) {
         if ( listener != null ) {
           try {
-            String connection = variableSpace != null ? variableSpace.getVariable( CONNECTION ) : null;
-            if ( listener instanceof ConnectionListener ) {
-              loaded = ( (ConnectionListener) listener ).open( root, filename, connection, importFile );
-            } else {
-              loaded = listener.open( root, filename, importFile );
-            }
+            loaded = listener.open( root, filename, importFile );
           } catch ( KettleMissingPluginsException e ) {
             log.logError( e.getMessage(), e );
           }
@@ -6605,11 +6584,8 @@ public class Spoon extends ApplicationWindow implements AddUndoPositionInterface
       // See if the file already exists...
       int id = SWT.YES;
       try {
-        Variables variables = new Variables();
-        if ( meta instanceof VariableSpace ) {
-          variables.setVariable( CONNECTION, ( (VariableSpace) meta ).getVariable( CONNECTION ) );
-        }
-        FileObject f = KettleVFS.getInstance( executionBowl ).getFileObject( filename, variables );
+        VariableSpace variableSpace = meta instanceof VariableSpace ? (VariableSpace) meta : null;
+        FileObject f = KettleVFS.getInstance( executionBowl ).getFileObject( filename, variableSpace );
         if ( f.exists() ) {
           MessageBox mb = new MessageBox( shell, SWT.NO | SWT.YES | SWT.ICON_WARNING );
           // "This file already exists.  Do you want to overwrite it?"
@@ -8250,7 +8226,6 @@ public class Spoon extends ApplicationWindow implements AddUndoPositionInterface
       String fileType = null;
       String filename = null;
       String directory = null;
-      String connection = null;
       int openType = 0;
       if ( entry.getObjectType() == ObjectType.TRANSFORMATION_GRAPH ) {
         fileType = LastUsedFile.FILE_TYPE_TRANSFORMATION;
@@ -8259,7 +8234,6 @@ public class Spoon extends ApplicationWindow implements AddUndoPositionInterface
         directory = transMeta.getRepositoryDirectory().toString();
         openType = LastUsedFile.OPENED_ITEM_TYPE_MASK_GRAPH;
         entry.setObjectName( transMeta.getName() );
-        connection = transMeta.getVariable( CONNECTION );
       } else if ( entry.getObjectType() == ObjectType.JOB_GRAPH ) {
         fileType = LastUsedFile.FILE_TYPE_JOB;
         JobMeta jobMeta = (JobMeta) entry.getObject().getManagedObject();
@@ -8267,12 +8241,11 @@ public class Spoon extends ApplicationWindow implements AddUndoPositionInterface
         directory = jobMeta.getRepositoryDirectory().toString();
         openType = LastUsedFile.OPENED_ITEM_TYPE_MASK_GRAPH;
         entry.setObjectName( jobMeta.getName() );
-        connection = jobMeta.getVariable( CONNECTION );
       }
 
       if ( fileType != null ) {
         props.addOpenTabFile( fileType, filename, directory, rep != null, rep != null ? rep.getName() : null, openType,
-          connection );
+          null );
       }
     }
 
@@ -9231,27 +9204,14 @@ public class Spoon extends ApplicationWindow implements AddUndoPositionInterface
 
     // open files stored locally, not in the repository
     if ( !lastUsedFile.isSourceRepository() && !Utils.isEmpty( lastUsedFile.getFilename() ) ) {
-      String connection = getLastUsedConnection( lastUsedFile );
-      Variables variables = null;
-      if ( connection != null ) {
-        variables = new Variables();
-        variables.setVariable( CONNECTION, connection );
-      }
       if ( lastUsedFile.isTransformation() ) {
-        openFile( lastUsedFile.getFilename(), variables, rep != null );
+        openFile( lastUsedFile.getFilename(), null, rep != null );
       }
       if ( lastUsedFile.isJob() ) {
-        openFile( lastUsedFile.getFilename(), variables, false );
+        openFile( lastUsedFile.getFilename(), null, false );
       }
       refreshTree();
     }
-  }
-
-  private String getLastUsedConnection( LastUsedFile lastUsedFile ) {
-    if ( !Utils.isEmpty( lastUsedFile.getConnection() ) && !lastUsedFile.getConnection().equals( "null" ) ) {
-      return lastUsedFile.getConnection();
-    }
-    return null;
   }
 
   /**

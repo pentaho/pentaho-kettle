@@ -19,6 +19,7 @@ import org.pentaho.di.connections.vfs.VFSConnectionDetails;
 import org.pentaho.di.connections.vfs.VFSConnectionManagerHelper;
 import org.pentaho.di.core.bowl.Bowl;
 import org.pentaho.di.core.exception.KettleException;
+import org.pentaho.di.core.variables.EmptyVariableSpace;
 import org.pentaho.di.core.variables.VariableSpace;
 import org.pentaho.di.core.variables.Variables;
 import org.pentaho.di.core.vfs.IKettleVFS;
@@ -46,6 +47,7 @@ import org.apache.commons.vfs2.provider.AbstractFileSystem;
 
 public class ConnectionFileSystem extends AbstractFileSystem implements FileSystem {
 
+  @Deprecated
   public static final String CONNECTION = "connection";
 
   // Weak reference to allow Bowls to be garbage collected when no longer in use.
@@ -61,7 +63,7 @@ public class ConnectionFileSystem extends AbstractFileSystem implements FileSyst
                                @NonNull VFSConnectionManagerHelper vfsConnectionManagerHelper ) {
     super( rootName, null, fileSystemOptions );
 
-    this.connectionManager = new WeakReference( Objects.requireNonNull( connectionManager ) );
+    this.connectionManager = new WeakReference<>( Objects.requireNonNull( connectionManager ) );
     this.vfsConnectionManagerHelper = Objects.requireNonNull( vfsConnectionManagerHelper );
   }
 
@@ -94,14 +96,23 @@ public class ConnectionFileSystem extends AbstractFileSystem implements FileSyst
     }
 
     // 4. Normal case, for which there is an associated provider file object.
-    FileName providerFileName = vfsConnectionManagerHelper
-      .getExistingProvider( locConnMgr, details )
+    var provider = vfsConnectionManagerHelper.getExistingProvider( locConnMgr, details );
+
+    FileName providerFileName = provider
       .getFileNameTransformer( locConnMgr )
       .toProviderFileName( pvfsFileName, details );
 
+    FileSystemOptions providerOptions = provider.getOpts( details );
+    if ( providerOptions == null ) {
+      providerOptions = new FileSystemOptions();
+    }
+
+    // Variable substitution already ran in toProviderFileName/getOpts using details.getSpace().
+    // Pass an empty VariableSpace so buildFsOptions does not fall back to defaultVariableSpace
+    // or overlay vfs.*/connection variables onto the connection's providerOptions.
     AbstractFileObject<?> providerFileObject =
       (AbstractFileObject<?>) getKettleVFS()
-        .getFileObject( providerFileName.getURI(), details.getSpace() );
+        .getFileObject( providerFileName.getURI(), EmptyVariableSpace.INSTANCE, providerOptions );
 
     return new ResolvedConnectionFileObject( pvfsFileName, this, providerFileObject );
   }
@@ -204,11 +215,6 @@ public class ConnectionFileSystem extends AbstractFileSystem implements FileSyst
     if ( varSpace == null ) {
       throw new IOException( "Failed to initialize connection variables" );
     }
-
-    String connectionName = details.getName();
-
-    // Used by KettleVFSImpl#buildFsOptions -> VFSHelper#getOpts(...).
-    varSpace.setVariable( CONNECTION, connectionName );
 
     details.setSpace( varSpace );
 
