@@ -29,7 +29,7 @@ import org.pentaho.di.core.row.value.ValueMetaNone;
 import org.pentaho.di.repository.LongObjectId;
 import org.pentaho.di.repository.ObjectId;
 
-public class RowMetaAndData implements Cloneable {
+public class RowMetaAndData implements Cloneable, Comparable<RowMetaAndData> {
   private RowMetaInterface rowMeta;
 
   private Object[] data;
@@ -109,12 +109,69 @@ public class RowMetaAndData implements Cloneable {
     }
   }
 
+  /**
+   * Compares this row to {@code other} in canonical ascending order (ignoring per-field {@code sortedDescending}
+   * flags) so hash-table tree bins perform {@code O(log N)} lookups under collisions and stored/probe keys share a
+   * consistent ordering.
+   *
+   * @param other the other row to compare against
+   * @return a negative integer, zero, or a positive integer as this row is less than, equal to, or greater than
+   *         {@code other}
+   * @throws IllegalStateException if a Kettle value conversion error occurs during comparison
+   */
+  @Override
+  public int compareTo( RowMetaAndData other ) {
+    try {
+      if ( rowMeta instanceof RowMeta ) {
+        return ( (RowMeta) rowMeta ).compareAscending( data, other.data );
+      }
+      return compareAscendingFallback( other );
+    } catch ( KettleValueException e ) {
+      throw new IllegalStateException(
+        "Row metadata and data: unable to compare rows because of a data conversion problem", e );
+    }
+  }
+
+  /**
+   * Fallback ascending comparison for custom {@link RowMetaInterface} implementations that do not extend
+   * {@link RowMeta}.
+   *
+   * @param other the other row to compare against
+   * @return canonical ascending comparison result
+   * @throws KettleValueException if a value comparison fails
+   */
+  private int compareAscendingFallback( RowMetaAndData other ) throws KettleValueException {
+    for ( int i = 0, len = rowMeta.size(); i < len; i++ ) {
+      ValueMetaInterface valueMeta = rowMeta.getValueMeta( i );
+      int cmp = valueMeta.compare( data[ i ], other.data[ i ] );
+      if ( cmp != 0 ) {
+        if ( valueMeta.isSortedDescending() ) {
+          return cmp < 0 ? 1 : -1;
+        }
+        return cmp;
+      }
+    }
+    return 0;
+  }
+
+  /**
+   * Checks row equality using {@link RowMetaInterface#compare(Object[], Object[])}.
+   *
+   * @param obj the object to compare with
+   * @return {@code true} if {@code obj} is a {@link RowMetaAndData} with equal field values
+   */
   @Override
   public boolean equals( Object obj ) {
+    if ( this == obj ) {
+      return true;
+    }
+    if ( !( obj instanceof RowMetaAndData ) ) {
+      return false;
+    }
     try {
       return rowMeta.compare( data, ( (RowMetaAndData) obj ).getData() ) == 0;
     } catch ( KettleValueException e ) {
-      throw new RuntimeException(
+      throw new IllegalStateException(
         "Row metadata and data: unable to compare rows because of a data conversion problem", e );
     }
   }

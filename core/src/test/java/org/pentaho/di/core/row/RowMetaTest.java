@@ -433,15 +433,13 @@ public class RowMetaTest {
   }
 
   @Test
-  public void testHashCode() {
+  public void testHashCode() throws Exception {
     rowMeta.clear();
-    byte[] byteArray = new byte[] { 49, 50, 51 };
-    Object[] objArray = new Object[] { byteArray };
-    try {
-      assertEquals( 78512, rowMeta.hashCode( objArray ) );
-    } catch ( KettleValueException e ) {
-      e.printStackTrace();
-    }
+    Object[] objArray1 = new Object[] { new byte[] { 49, 50, 51 } };
+    Object[] objArray2 = new Object[] { new byte[] { 49, 50, 51 } };
+    Object[] different = new Object[] { new byte[] { 49, 50, 52 } };
+    assertEquals( rowMeta.hashCode( objArray1 ), rowMeta.hashCode( objArray2 ) );
+    org.junit.Assert.assertNotEquals( rowMeta.hashCode( objArray1 ), rowMeta.hashCode( different ) );
   }
 
   @Test

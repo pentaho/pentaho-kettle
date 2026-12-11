@@ -1075,6 +1075,44 @@ public class RowMeta implements RowMetaInterface {
   }
 
   /**
+   * Compare 2 rows in canonical ascending order, ignoring each field's {@code sortedDescending} flag.
+   * Used by {@link org.pentaho.di.core.RowMetaAndData#compareTo} so stored and probe keys share a
+   * consistent total order inside hash-table tree bins regardless of upstream stream sort flags.
+   *
+   * @param rowData1 The first row of data
+   * @param rowData2 The second row of data
+   * @return 0 if the rows are considered equal, negative if rowData1 is smaller, positive if rowData1 is larger.
+   * @throws KettleValueException if a value comparison fails
+   */
+  public int compareAscending( Object[] rowData1, Object[] rowData2 ) throws KettleValueException {
+    ValueMetaInterface[] metas = valueMetaArray.get();
+    for ( int i = 0, len = metas.length; i < len; i++ ) {
+      ValueMetaInterface valueMeta = metas[ i ];
+      int cmp = valueMeta.compare( rowData1[ i ], rowData2[ i ] );
+      if ( cmp != 0 ) {
+        return normalizeAscending( valueMeta, cmp );
+      }
+    }
+
+    return 0;
+  }
+
+  /**
+   * Inverts a non-zero comparison result when {@code valueMeta} is configured as descending, avoiding
+   * {@link Integer#MIN_VALUE} negation overflow.
+   *
+   * @param valueMeta the field metadata that produced {@code cmp}
+   * @param cmp       the non-zero comparison result
+   * @return the comparison result normalized to ascending order
+   */
+  private static int normalizeAscending( ValueMetaInterface valueMeta, int cmp ) {
+    if ( valueMeta.isSortedDescending() ) {
+      return cmp < 0 ? 1 : -1;
+    }
+    return cmp;
+  }
+
+  /**
    * Calculate a hashCode of the content (not the index) of the data specified NOTE: This method uses a simple XOR of
    * the individual hashCodes which can result in a lot of collisions for similar types of data (e.g. [A,B] == [B,A] and
    * is not suitable for normal use. It is kept to provide backward compatibility with CombinationLookup.lookupValues()
@@ -1113,9 +1151,59 @@ public class RowMeta implements RowMetaInterface {
    * @return the calculated hashCode
    * @throws KettleValueException in case there is a data conversion error
    */
+  /**
+   * Calculates a well-distributed 32-bit deep hash code for {@code rowData} using Murmur3 mixing.
+   * Mixing each element prevents linear composite-key collisions (such as {@code 31 * a + b} under
+   * {@link Arrays#deepHashCode}) while preserving content-based hashing for {@code byte[]} and nested arrays.
+   *
+   * @param rowData The data to calculate a hashCode with
+   * @return the calculated hashCode
+   * @throws KettleValueException in case there is a data conversion error
+   */
   @Override
   public int hashCode( Object[] rowData ) throws KettleValueException {
-    return Arrays.deepHashCode( rowData );
+    if ( rowData == null ) {
+      return 0;
+    }
+    int h = 0x811c9dc5;
+    for ( Object elem : rowData ) {
+      int k = elementHashCode( elem );
+      k *= 0xcc9e2d51;
+      k = Integer.rotateLeft( k, 15 );
+      k *= 0x1b873593;
+      h ^= k;
+      h = Integer.rotateLeft( h, 13 ) * 5 + 0xe6546b64;
+    }
+    h ^= rowData.length;
+    h ^= ( h >>> 16 );
+    h *= 0x85ebca6b;
+    h ^= ( h >>> 13 );
+    h *= 0xc2b2ae35;
+    h ^= ( h >>> 16 );
+    return h;
+  }
+
+  /**
+   * Computes a content-based hash code for a single row element, handling {@code null}, {@code byte[]},
+   * nested {@code Object[]}, and primitive arrays consistently with {@link Arrays#deepHashCode}.
+   *
+   * @param elem the row field value (may be {@code null})
+   * @return the element's hash code
+   */
+  private static int elementHashCode( Object elem ) {
+    if ( elem == null ) {
+      return 0;
+    }
+    if ( elem instanceof byte[] ) {
+      return Arrays.hashCode( (byte[]) elem );
+    }
+    if ( elem instanceof Object[] ) {
+      return Arrays.deepHashCode( (Object[]) elem );
+    }
+    if ( elem.getClass().isArray() ) {
+      return Arrays.deepHashCode( new Object[] { elem } );
+    }
+    return elem.hashCode();
   }
 
   /**
