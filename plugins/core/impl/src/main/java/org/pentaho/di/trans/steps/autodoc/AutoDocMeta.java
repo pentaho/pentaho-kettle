@@ -70,6 +70,15 @@ public class AutoDocMeta extends BaseStepMeta implements StepMetaInterface, Auto
   private boolean includingLoggingConfiguration;
   private boolean includingLastExecutionResult;
   private boolean includingImageAreaList;
+  private boolean includingLoggingDetails;
+
+  public boolean isIncludingLoggingDetails() {
+    return includingLoggingDetails;
+  }
+
+  public void setIncludingLoggingDetails( boolean includingLoggingDetails ) {
+    this.includingLoggingDetails = includingLoggingDetails;
+  }
 
   public boolean isIncludingImageAreaList() {
     return includingImageAreaList;
@@ -129,6 +138,7 @@ public class AutoDocMeta extends BaseStepMeta implements StepMetaInterface, Auto
         "Y".equalsIgnoreCase( XMLHandler.getTagValue( stepnode, "include_last_exec_result" ) );
       includingImageAreaList =
         "Y".equalsIgnoreCase( XMLHandler.getTagValue( stepnode, "include_image_area_list" ) );
+      includingLoggingDetails = "Y".equalsIgnoreCase( XMLHandler.getTagValue( stepnode, "include_logging_details" ) );
 
       try {
         outputType = KettleReportBuilder.OutputType.valueOf( XMLHandler.getTagValue( stepnode, "output_type" ) );
@@ -163,6 +173,7 @@ public class AutoDocMeta extends BaseStepMeta implements StepMetaInterface, Auto
     retval.append( "    " ).append(
       XMLHandler.addTagValue( "include_last_exec_result", includingLastExecutionResult ) );
     retval.append( "    " ).append( XMLHandler.addTagValue( "include_image_area_list", includingImageAreaList ) );
+    retval.append( "    " ).append( XMLHandler.addTagValue( "include_logging_details", includingLoggingDetails ) );
 
     return retval.toString();
   }
@@ -187,6 +198,7 @@ public class AutoDocMeta extends BaseStepMeta implements StepMetaInterface, Auto
       includingLoggingConfiguration = rep.getStepAttributeBoolean( id_step, "include_logging_config" );
       includingLastExecutionResult = rep.getStepAttributeBoolean( id_step, "include_last_exec_result" );
       includingImageAreaList = rep.getStepAttributeBoolean( id_step, "include_image_area_list" );
+      includingLoggingDetails = rep.getStepAttributeBoolean( id_step, "include_logging_details" );
     } catch ( Exception e ) {
       throw new KettleException( "Unexpected error reading step information from the repository", e );
     }
@@ -209,6 +221,7 @@ public class AutoDocMeta extends BaseStepMeta implements StepMetaInterface, Auto
       rep.saveStepAttribute( id_transformation, id_step, "include_logging_config", includingLoggingConfiguration );
       rep.saveStepAttribute( id_transformation, id_step, "include_last_exec_result", includingLastExecutionResult );
       rep.saveStepAttribute( id_transformation, id_step, "include_image_area_list", includingImageAreaList );
+      rep.saveStepAttribute( id_transformation, id_step, "include_logging_details", includingLoggingDetails );
     } catch ( Exception e ) {
       throw new KettleException( "Unable to save step information to the repository for id_step=" + id_step, e );
     }
@@ -269,6 +282,13 @@ public class AutoDocMeta extends BaseStepMeta implements StepMetaInterface, Auto
         valueMeta = new ValueMetaSerializable( "area" );
         valueMeta.setOrigin( origin );
         rowMeta.addValueMeta( valueMeta );
+      }
+      if ( includingLoggingDetails ) {
+        for ( String fieldName : LoggingDetails.FIELD_NAMES ) {
+          valueMeta = new ValueMetaString( fieldName );
+          valueMeta.setOrigin( origin );
+          rowMeta.addValueMeta( valueMeta );
+        }
       }
     } else {
 

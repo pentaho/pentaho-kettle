@@ -69,6 +69,7 @@ public class AutoDocDialog extends BaseStepDialog implements StepDialogInterface
   private Button wInclModified;
   private Button wInclImage;
   private Button wInclLogging;
+  private Button wInclLoggingDetails;
   private Button wInclLastExecResult;
 
   public AutoDocDialog( Shell parent, Object in, TransMeta tr, String sname ) {
@@ -358,6 +359,27 @@ public class AutoDocDialog extends BaseStepDialog implements StepDialogInterface
     wInclLastExecResult.setLayoutData( fdInclLastExecResult );
     lastControl = wInclLastExecResult;
 
+    // Include logging table details (connection, schema, table) check-box
+    //
+    Label wlInclLoggingDetails = new Label( shell, SWT.RIGHT );
+    wlInclLoggingDetails.setText( BaseMessages.getString( PKG, "AutoDocDialog.InclLoggingDetails.Label" ) );
+    wlInclLoggingDetails.setToolTipText( BaseMessages.getString( PKG, "AutoDocDialog.InclLoggingDetails.Tooltip" ) );
+    props.setLook( wlInclLoggingDetails );
+    FormData fdlInclLoggingDetails = new FormData();
+    fdlInclLoggingDetails.left = new FormAttachment( 0, 0 );
+    fdlInclLoggingDetails.right = new FormAttachment( middle, -margin );
+    fdlInclLoggingDetails.top = new FormAttachment( lastControl, margin );
+    wlInclLoggingDetails.setLayoutData( fdlInclLoggingDetails );
+    wInclLoggingDetails = new Button( shell, SWT.CHECK | SWT.LEFT );
+    wInclLoggingDetails.setToolTipText( BaseMessages.getString( PKG, "AutoDocDialog.InclLoggingDetails.Tooltip" ) );
+    props.setLook( wInclLoggingDetails );
+    FormData fdInclLoggingDetails = new FormData();
+    fdInclLoggingDetails.left = new FormAttachment( middle, 0 );
+    fdInclLoggingDetails.right = new FormAttachment( 100, 0 );
+    fdInclLoggingDetails.top = new FormAttachment( lastControl, margin );
+    wInclLoggingDetails.setLayoutData( fdInclLoggingDetails );
+    lastControl = wInclLoggingDetails;
+
     // Some buttons first, so that the dialog scales nicely...
     //
     wOK = new Button( shell, SWT.PUSH );
@@ -442,6 +464,7 @@ public class AutoDocDialog extends BaseStepDialog implements StepDialogInterface
     wInclModified.setSelection( inputMeta.isIncludingModified() );
     wInclImage.setSelection( inputMeta.isIncludingImage() );
     wInclLogging.setSelection( inputMeta.isIncludingLoggingConfiguration() );
+    wInclLoggingDetails.setSelection( inputMeta.isIncludingLoggingDetails() );
     wInclLastExecResult.setSelection( inputMeta.isIncludingLastExecutionResult() );
 
     wStepname.setText( stepname );
@@ -474,6 +497,7 @@ public class AutoDocDialog extends BaseStepDialog implements StepDialogInterface
     inputMeta.setIncludingModified( wInclModified.getSelection() );
     inputMeta.setIncludingImage( wInclImage.getSelection() );
     inputMeta.setIncludingLoggingConfiguration( wInclLogging.getSelection() );
+    inputMeta.setIncludingLoggingDetails( wInclLoggingDetails.getSelection() );
     inputMeta.setIncludingLastExecutionResult( wInclLastExecResult.getSelection() );
 
     inputMeta.setChanged();
