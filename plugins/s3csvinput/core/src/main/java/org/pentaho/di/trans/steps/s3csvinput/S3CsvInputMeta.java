@@ -70,8 +70,11 @@ import org.w3c.dom.Node;
  * @version 3.1
  */
 
-@Step( id = "S3CSVINPUT", image = "S3I.svg", i18nPackageName = "org.pentaho.di.trans.steps.s3csvinput",
-    name = "S3CsvInput.Step.Name", description = "S3CsvInput.Step.Description", categoryDescription = "Input",
+@Step( id = "S3CSVINPUT", image = "ui/images/deprecated.svg",
+    i18nPackageName = "org.pentaho.di.trans.steps.s3csvinput",
+    name = "S3CsvInput.Step.Name", description = "S3CsvInput.Step.Description",
+    categoryDescription = "i18n:org.pentaho.di.trans.step:BaseStep.Category.Deprecated",
+    suggestion = "S3CsvInput.Deprecation.Suggestion",
     documentationUrl = "pdia-data-integration/pdi-transformation-steps-reference-overview/s3-csv-input-cp" )
 @InjectionSupported( localizationPrefix = "S3CsvInput.Injection.", groups = { "INPUT_FIELDS" } )
 public class S3CsvInputMeta extends BaseStepMeta implements StepMetaInterface, InputFileMetaInterface {
