@@ -68,7 +68,7 @@ public class SnowflakeHVDatabaseMeta extends BaseDatabaseMeta implements Databas
 
   @Override
   public String getDriverClass() {
-    return "com.snowflake.client.jdbc.SnowflakeDriver";
+    return LegacyDriverClassResolver.SNOWFLAKE_DRIVER_CLASS;
   }
 
   @Override
