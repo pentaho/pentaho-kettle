@@ -225,6 +225,52 @@ public class RowMetaConcurrencyTest {
     ConcurrencyTestRunner.runAndCheckNoExceptionRaised( writers, readers, condition );
   }
 
+  @Test
+  public void readersNeverObservePartiallyMergedRowMeta() throws Exception {
+    final List<ValueMetaInterface> base = Arrays.<ValueMetaInterface>asList(
+      new ValueMetaString( "a1" ), new ValueMetaString( "a2" ) );
+    final RowMeta incoming = new RowMeta();
+    incoming.addValueMeta( new ValueMetaString( "b1" ) );
+    incoming.addValueMeta( new ValueMetaString( "b2" ) );
+    incoming.addValueMeta( new ValueMetaString( "b3" ) );
+    incoming.addValueMeta( new ValueMetaString( "b4" ) );
+
+    final RowMeta rowMeta = new RowMeta();
+    rowMeta.setValueMetaList( base );
+
+    final AtomicBoolean condition = new AtomicBoolean( true );
+
+    List<Callable<Object>> writers = new ArrayList<>();
+    writers.add( new StopOnErrorCallable<Object>( condition ) {
+      @Override
+      Object doCall() {
+        for ( int j = 0; j < 2000 && condition.get(); j++ ) {
+          rowMeta.setValueMetaList( base );
+          rowMeta.mergeRowMeta( incoming );
+        }
+        return null;
+      }
+    } );
+
+    List<Callable<Object>> readers = new ArrayList<>();
+    for ( int i = 0; i < 6; i++ ) {
+      readers.add( new StopOnErrorCallable<Object>( condition ) {
+        @Override
+        Object doCall() {
+          while ( condition.get() ) {
+            int size = rowMeta.size();
+            assertTrue( "Observed partial merge size: " + size, size == 2 || size == 6 );
+            int listSize = rowMeta.getValueMetaList().size();
+            assertTrue( "Observed partial merge list size: " + listSize, listSize == 2 || listSize == 6 );
+          }
+          return null;
+        }
+      } );
+    }
+
+    ConcurrencyTestRunner.runAndCheckNoExceptionRaised( writers, readers, condition );
+  }
+
 
   private static class Getter extends StopOnErrorCallable<Object> {
 

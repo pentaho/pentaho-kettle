@@ -40,13 +40,16 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 public class RowMeta implements RowMetaInterface {
   public static final String XML_META_TAG = "row-meta";
@@ -637,27 +640,55 @@ public class RowMeta implements RowMetaInterface {
   public void mergeRowMeta( RowMetaInterface r, String originStepName ) {
     lock.writeLock().lock();
     try {
-      for ( int x = 0; x < r.size(); x++ ) {
-        ValueMetaInterface field = r.getValueMeta( x );
-        if ( searchValueMeta( field.getName() ) == null ) {
-          addValueMeta( field ); // Not in list yet: add
-        } else {
-          // We want to rename the field to Name[2], Name[3], ...
-          //
-          addValueMeta( renameValueMetaIfInRow( field, originStepName ) );
+      int incomingCount = r.size();
+      if ( incomingCount == 0 ) {
+        return;
+      }
+      ValueMetaInterface[] current = valueMetaArray.get();
+      int curLen = current.length;
+      Set<String> seenNames = new HashSet<>( ( curLen + incomingCount ) * 2 );
+      for ( ValueMetaInterface existing : current ) {
+        if ( existing != null && existing.getName() != null ) {
+          seenNames.add( existing.getName().toLowerCase() );
         }
       }
+      ValueMetaInterface[] next = Arrays.copyOf( current, curLen + incomingCount );
+      for ( int x = 0; x < incomingCount; x++ ) {
+        ValueMetaInterface field = r.getValueMeta( x );
+        String name = field.getName();
+        ValueMetaInterface toAdd;
+        if ( name == null || !seenNames.contains( name.toLowerCase() ) ) {
+          toAdd = field;
+        } else {
+          toAdd = renameValueMetaIfInRow( field, originStepName,
+            candidate -> seenNames.contains( candidate.toLowerCase() ) );
+        }
+        next[ curLen + x ] = toAdd;
+        if ( toAdd.getName() != null ) {
+          seenNames.add( toAdd.getName().toLowerCase() );
+        }
+      }
+      publish( next, metas -> {
+        for ( int i = curLen; i < metas.length; i++ ) {
+          cache.storeMapping( metas[ i ].getName(), i );
+        }
+      } );
     } finally {
       lock.writeLock().unlock();
     }
   }
 
   private ValueMetaInterface renameValueMetaIfInRow( ValueMetaInterface valueMeta, String originStep ) {
+    return renameValueMetaIfInRow( valueMeta, originStep, name -> searchValueMeta( name ) != null );
+  }
+
+  private ValueMetaInterface renameValueMetaIfInRow( ValueMetaInterface valueMeta, String originStep,
+                                                     Predicate<String> nameExists ) {
     // We want to rename the field to Name[2], Name[3], ...
     //
     int index = 1;
     String name = valueMeta.getName() + "_" + index;
-    while ( searchValueMeta( name ) != null ) {
+    while ( nameExists.test( name ) ) {
       index++;
       name = valueMeta.getName() + "_" + index;
     }

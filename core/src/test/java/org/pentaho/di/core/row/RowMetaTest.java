@@ -843,6 +843,87 @@ public class RowMetaTest {
     assertTrue( rm.isEmpty() );
   }
 
+  @Test
+  public void testMergeRowMetaPublishesAtomically() {
+    RowMeta target = new RowMeta();
+    target.addValueMeta( new ValueMetaString( "a" ) );
+
+    int[] observed = new int[] { -1, -1 };
+    ValueMetaString colliding = new ValueMetaString( "a" ) {
+      @Override
+      public ValueMetaString clone() {
+        observed[ 0 ] = target.size();
+        observed[ 1 ] = target.getValueMetaList().size();
+        return (ValueMetaString) super.clone();
+      }
+    };
+
+    RowMeta incoming = new RowMeta();
+    incoming.addValueMeta( new ValueMetaString( "b" ) );
+    incoming.addValueMeta( colliding );
+    incoming.addValueMeta( new ValueMetaString( "c" ) );
+
+    target.mergeRowMeta( incoming, "originStep" );
+
+    assertEquals( 1, observed[ 0 ] );
+    assertEquals( 1, observed[ 1 ] );
+    assertEquals( 4, target.size() );
+    assertEquals( "a", target.getValueMeta( 0 ).getName() );
+    assertEquals( "b", target.getValueMeta( 1 ).getName() );
+    assertEquals( "a_1", target.getValueMeta( 2 ).getName() );
+    assertEquals( "originStep", target.getValueMeta( 2 ).getOrigin() );
+    assertEquals( "c", target.getValueMeta( 3 ).getName() );
+    assertAllViewsAgree( target );
+  }
+
+  @Test
+  public void testMergeRowMetaEdgeCasesAndExceptionAtomicity() {
+    RowMeta target = new RowMeta();
+    target.addValueMeta( new ValueMetaString( "a" ) );
+
+    // Empty merge is a no-op
+    target.mergeRowMeta( new RowMeta(), "emptyOrigin" );
+    assertEquals( 1, target.size() );
+
+    // Case-insensitive duplicates within incoming, originStepName, and null-named field
+    RowMeta incoming = new RowMeta();
+    incoming.addValueMeta( new ValueMetaString( "A" ) );
+    incoming.addValueMeta( new ValueMetaString( "a" ) );
+    incoming.addValueMeta( new ValueMetaString( null ) );
+    incoming.addValueMeta( new ValueMetaString( "x" ) );
+
+    target.mergeRowMeta( incoming, "step1" );
+    assertEquals( 5, target.size() );
+    assertEquals( "a", target.getValueMeta( 0 ).getName() );
+    assertEquals( "A_1", target.getValueMeta( 1 ).getName() );
+    assertEquals( "step1", target.getValueMeta( 1 ).getOrigin() );
+    assertEquals( "a_1_1", target.getValueMeta( 2 ).getName() );
+    assertEquals( "step1", target.getValueMeta( 2 ).getOrigin() );
+    assertNull( target.getValueMeta( 3 ).getName() );
+    assertEquals( "x", target.getValueMeta( 4 ).getName() );
+    assertEquals( 1, target.indexOfValue( "A_1" ) );
+    assertEquals( 2, target.indexOfValue( "a_1_1" ) );
+    assertEquals( 4, target.indexOfValue( "x" ) );
+
+    // Exception mid-merge leaves target untouched
+    RowMeta failing = new RowMeta();
+    failing.addValueMeta( new ValueMetaString( "newField" ) );
+    failing.addValueMeta( new ValueMetaString( "a" ) {
+      @Override
+      public ValueMetaString clone() {
+        throw new IllegalStateException( "clone failed" );
+      }
+    } );
+    try {
+      target.mergeRowMeta( failing, "step2" );
+      fail( "Expected IllegalStateException" );
+    } catch ( IllegalStateException expected ) {
+      // expected
+    }
+    assertEquals( 5, target.size() );
+    assertEquals( -1, target.indexOfValue( "newField" ) );
+  }
+
   private static void assertAllViewsAgree( RowMeta rm ) {
     List<ValueMetaInterface> list = rm.getValueMetaList();
     assertEquals( list.size(), rm.size() );
