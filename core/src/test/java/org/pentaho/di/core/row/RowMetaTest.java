@@ -533,16 +533,17 @@ public class RowMetaTest {
     rm.addValueMeta( new ValueMetaString( "a" ) );
     ValueMetaInterface x = new ValueMetaString( "x" );
     ValueMetaInterface y = new ValueMetaString( "y" );
+    List<ValueMetaInterface> inputWithNull = Arrays.asList( x, null, y );
 
     try {
-      rm.setValueMetaList( Arrays.asList( x, null, y ) );
+      rm.setValueMetaList( inputWithNull );
       fail( "Expected NullPointerException for null element" );
     } catch ( NullPointerException expected ) {
       // expected
     }
 
     assertEquals( 3, rm.size() );
-    assertEquals( Arrays.asList( x, null, y ), rm.getValueMetaList() );
+    assertEquals( inputWithNull, rm.getValueMetaList() );
     assertSame( x, rm.getValueMeta( 0 ) );
     assertNull( rm.getValueMeta( 1 ) );
     assertSame( y, rm.getValueMeta( 2 ) );
@@ -574,8 +575,7 @@ public class RowMetaTest {
     RowMeta rm = new RowMeta();
     ValueMetaInterface a = new ValueMetaString( "a" );
     ValueMetaInterface bad = mock( ValueMetaInterface.class );
-    // 1st call: findAndCompare on initial add; 2nd call: storeMapping on initial add;
-    // 3rd call: updateFrom after insert at index 0 -> throws
+    // Throw on the third getName call during updateFrom after inserting at index 0
     when( bad.getName() ).thenReturn( "b" ).thenReturn( "b" ).thenThrow( new IllegalStateException( "boom" ) );
     rm.addValueMeta( a );
     rm.addValueMeta( bad );
@@ -627,7 +627,7 @@ public class RowMetaTest {
     RowMeta rm = new RowMeta();
     rm.addValueMeta( new ValueMetaString( "a" ) );
     ValueMetaInterface bad = mock( ValueMetaInterface.class );
-    // 1st call: indexOfValue duplicate check; 2nd call: replaceMapping -> throws
+    // Throw on the second getName call during replaceMapping
     when( bad.getName() ).thenReturn( "b" ).thenThrow( new IllegalStateException( "boom" ) );
 
     try {
@@ -695,15 +695,16 @@ public class RowMetaTest {
     rm.addValueMeta( new ValueMetaString( "a" ) );
     List<ValueMetaInterface> snapshot = rm.getValueMetaList();
     assertTrue( snapshot instanceof RandomAccess );
+    ValueMetaInterface replacement = new ValueMetaString( "x" );
 
     try {
-      snapshot.add( new ValueMetaString( "x" ) );
+      snapshot.add( replacement );
       fail( "Expected UnsupportedOperationException" );
     } catch ( UnsupportedOperationException expected ) {
       // expected
     }
     try {
-      snapshot.set( 0, new ValueMetaString( "x" ) );
+      snapshot.set( 0, replacement );
       fail( "Expected UnsupportedOperationException" );
     } catch ( UnsupportedOperationException expected ) {
       // expected
@@ -930,7 +931,7 @@ public class RowMetaTest {
     target.addValueMeta( new ValueMetaString( "\u03c3" ) ); // Greek small sigma
 
     RowMeta incoming = new RowMeta();
-    incoming.addValueMeta( new ValueMetaString( "\u03c2" ) ); // Greek final sigma; equalsIgnoreCase("\u03c3") is true
+    incoming.addValueMeta( new ValueMetaString( "\u03c2" ) ); // Greek final sigma matches small sigma ignoring case
 
     target.mergeRowMeta( incoming, "unicodeStep" );
 

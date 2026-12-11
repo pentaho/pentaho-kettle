@@ -1480,11 +1480,10 @@ public class RowMeta implements RowMetaInterface {
 
       name = name.toLowerCase();
       Integer index = mapping.get( name );
-      if ( index != null ) {
-        if ( index < 0 || index >= metas.length || !name.equalsIgnoreCase( metas[ index ].getName() ) ) {
-          mapping.remove( name );
-          index = null;
-        }
+      if ( index != null
+        && ( index < 0 || index >= metas.length || !name.equalsIgnoreCase( metas[ index ].getName() ) ) ) {
+        mapping.remove( name );
+        index = null;
       }
       return index;
     }
