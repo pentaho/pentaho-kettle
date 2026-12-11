@@ -38,16 +38,11 @@ import org.w3c.dom.Node;
 
 import java.util.Locale;
 
-public class TransFileListener implements FileListener, ConnectionListener {
+public class TransFileListener implements FileListener {
 
   private static Class<?> PKG = Spoon.class; // for i18n purposes, needed by Translator2!!
 
   public boolean open( Node transNode, String fname, boolean importfile ) throws KettleMissingPluginsException {
-    return open( transNode, fname, null, importfile );
-  }
-
-  public boolean open( Node transNode, String fname, String connection, boolean importfile )
-    throws KettleMissingPluginsException {
     final Spoon spoon = Spoon.getInstance();
     final PropsUI props = PropsUI.getInstance();
     try {
@@ -89,9 +84,6 @@ public class TransFileListener implements FileListener, ConnectionListener {
       transMeta.setRepositoryDirectory( spoon.getDefaultSaveLocation( transMeta ) );
       transMeta.setRepository( spoon.getRepository() );
       transMeta.setMetaStore( spoon.getMetaStore() );
-      if ( connection != null ) {
-        transMeta.setVariable( Spoon.CONNECTION, connection );
-      }
       spoon.setTransMetaVariables( transMeta );
       spoon.getProperties().addLastFile( LastUsedFile.FILE_TYPE_TRANSFORMATION, fname, null, false, null );
       spoon.addMenuLast();

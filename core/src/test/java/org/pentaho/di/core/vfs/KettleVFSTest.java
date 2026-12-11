@@ -17,16 +17,21 @@ package org.pentaho.di.core.vfs;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assume.assumeTrue;
 
 
-import org.junit.Test;
-import org.pentaho.di.core.bowl.DefaultBowl;
-import org.pentaho.di.core.variables.Variables;
 import org.apache.commons.vfs2.FileObject;
 import org.apache.commons.vfs2.FileSystemOptions;
+import org.junit.Test;
+import org.pentaho.di.core.bowl.Bowl;
+import org.pentaho.di.core.bowl.DefaultBowl;
+import org.pentaho.di.core.variables.Variables;
+import org.pentaho.di.core.vfs.configuration.KettleGenericFileSystemConfigBuilder;
+
+
 import java.io.File;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -285,6 +290,20 @@ public class KettleVFSTest {
     String relativeResult = KettleVFS.normalizeFilePath( relativePath );
     assertTrue( relativeResult.startsWith( "file://" ) );
     assertTrue( relativeResult.endsWith( "file.ktr" ) );
+  }
+
+  /**
+   * SFTP options must store the Bowl under the generic FileSystem key (matching VFSHelper), not SftpFileSystem.
+   */
+  @Test
+  public void sftpOptionsUseGenericBowlKey() throws Exception {
+    Bowl bowl = DefaultBowl.getInstance();
+    IKettleVFS vfs = KettleVFS.getInstance( bowl );
+
+    FileSystemOptions opts =
+      vfs.getFileSystemOptions( "sftp", "sftp://example.com/path", new Variables(), new FileSystemOptions() );
+
+    assertSame( bowl, KettleGenericFileSystemConfigBuilder.getInstance().getBowl( opts ) );
   }
 
 }
