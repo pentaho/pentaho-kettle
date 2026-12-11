@@ -40,11 +40,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -646,10 +646,10 @@ public class RowMeta implements RowMetaInterface {
       }
       ValueMetaInterface[] current = valueMetaArray.get();
       int curLen = current.length;
-      Set<String> seenNames = new HashSet<>( ( curLen + incomingCount ) * 2 );
+      Set<String> seenNames = new TreeSet<>( String.CASE_INSENSITIVE_ORDER );
       for ( ValueMetaInterface existing : current ) {
         if ( existing != null && existing.getName() != null ) {
-          seenNames.add( existing.getName().toLowerCase() );
+          seenNames.add( existing.getName() );
         }
       }
       ValueMetaInterface[] next = Arrays.copyOf( current, curLen + incomingCount );
@@ -657,15 +657,14 @@ public class RowMeta implements RowMetaInterface {
         ValueMetaInterface field = r.getValueMeta( x );
         String name = field.getName();
         ValueMetaInterface toAdd;
-        if ( name == null || !seenNames.contains( name.toLowerCase() ) ) {
+        if ( name == null || !seenNames.contains( name ) ) {
           toAdd = field;
         } else {
-          toAdd = renameValueMetaIfInRow( field, originStepName,
-            candidate -> seenNames.contains( candidate.toLowerCase() ) );
+          toAdd = renameValueMetaIfInRow( field, originStepName, seenNames::contains );
         }
         next[ curLen + x ] = toAdd;
         if ( toAdd.getName() != null ) {
-          seenNames.add( toAdd.getName().toLowerCase() );
+          seenNames.add( toAdd.getName() );
         }
       }
       publish( next, metas -> {

@@ -924,6 +924,22 @@ public class RowMetaTest {
     assertEquals( -1, target.indexOfValue( "newField" ) );
   }
 
+  @Test
+  public void testMergeRowMetaRenamesUnicodeCaseInsensitiveDuplicates() {
+    RowMeta target = new RowMeta();
+    target.addValueMeta( new ValueMetaString( "\u03c3" ) ); // Greek small sigma
+
+    RowMeta incoming = new RowMeta();
+    incoming.addValueMeta( new ValueMetaString( "\u03c2" ) ); // Greek final sigma; equalsIgnoreCase("\u03c3") is true
+
+    target.mergeRowMeta( incoming, "unicodeStep" );
+
+    assertEquals( 2, target.size() );
+    assertEquals( "\u03c3", target.getValueMeta( 0 ).getName() );
+    assertEquals( "\u03c2_1", target.getValueMeta( 1 ).getName() );
+    assertEquals( "unicodeStep", target.getValueMeta( 1 ).getOrigin() );
+  }
+
   private static void assertAllViewsAgree( RowMeta rm ) {
     List<ValueMetaInterface> list = rm.getValueMetaList();
     assertEquals( list.size(), rm.size() );
