@@ -23,6 +23,7 @@ import org.pentaho.di.core.Const;
 import org.pentaho.di.core.util.Utils;
 import org.pentaho.di.core.database.DatabaseInterface;
 import org.pentaho.di.core.database.DatabaseMeta;
+import org.pentaho.di.core.database.LegacyDriverClassResolver;
 import org.pentaho.di.core.exception.KettlePluginException;
 import org.pentaho.di.core.plugins.DatabasePluginType;
 import org.pentaho.di.core.plugins.PluginInterface;
@@ -195,10 +196,11 @@ public class DatabaseMetaStoreUtil extends MetaStoreUtil {
     if ( Utils.isEmpty( pluginId ) ) {
       // Determine pluginId using the plugin registry.
       //
+      String resolvedDriverClassName = LegacyDriverClassResolver.resolve( driverClassName );
       List<PluginInterface> plugins = pluginRegistry.getPlugins( DatabasePluginType.class );
       for ( PluginInterface plugin : plugins ) {
         DatabaseInterface databaseInterface = (DatabaseInterface) pluginRegistry.loadClass( plugin );
-        if ( driverClassName.equalsIgnoreCase( databaseInterface.getDriverClass() ) ) {
+        if ( resolvedDriverClassName.equalsIgnoreCase( databaseInterface.getDriverClass() ) ) {
           pluginId = plugin.getIds()[0];
         }
       }
