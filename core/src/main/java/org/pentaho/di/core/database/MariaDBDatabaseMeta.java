@@ -20,7 +20,7 @@ import java.util.Set;
 
 import com.google.common.collect.Sets;
 
-import org.pentaho.di.core.Const;
+import org.pentaho.di.core.util.Utils;
 import org.pentaho.di.core.exception.KettleDatabaseException;
 import org.pentaho.di.i18n.BaseMessages;
 
@@ -38,7 +38,7 @@ public class MariaDBDatabaseMeta extends MySQLDatabaseMeta {
   }
 
   @Override public String getURL( String hostname, String port, String databaseName ) {
-    if ( Const.isEmpty( port ) ) {
+    if ( Utils.isEmpty( port ) ) {
       return "jdbc:mariadb://" + hostname + "/" + databaseName;
     } else {
       return "jdbc:mariadb://" + hostname + ":" + port + "/" + databaseName;
