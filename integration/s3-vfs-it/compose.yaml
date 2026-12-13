@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:16.3
+    environment:
+      POSTGRES_DB: testdb
+      POSTGRES_USER: testuser
+      POSTGRES_PASSWORD: testpass
+    volumes:
+      - ${PDI_IT_POSTGRES_INIT_DIR:?Set the PostgreSQL initialization directory}:/docker-entrypoint-initdb.d:ro
+    networks:
+      default:
+        aliases: [postgres-hostname]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U testuser -d testdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  server:
+    image: ${PDI_IT_SERVER_IMAGE:?Set the exact Pentaho Server image}
+    platform: ${PDI_IT_SERVER_PLATFORM:-linux/amd64}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PDI_IT_SERVER_PORT:-18882}:8080"
+    volumes:
+      - ${PDI_IT_SHARED_DIR:?Set the shared test directory}:/pdi-it
+      - ${PDI_IT_CONTEXT_XML:?Set the PostgreSQL server context.xml}:/home/devuser/pentaho/pentaho-server/tomcat/webapps/pentaho/META-INF/context.xml:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["cd /home/devuser/pentaho/pentaho-server && ./start-pentaho.sh && exec tail -f /dev/null"]
