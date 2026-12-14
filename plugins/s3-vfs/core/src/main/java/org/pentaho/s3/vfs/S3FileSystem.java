@@ -16,8 +16,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Collection;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import org.apache.commons.lang3.StringUtils;
@@ -41,13 +46,23 @@ import org.pentaho.s3.vfs.client.S3ClientManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration;
 import software.amazon.awssdk.core.async.AsyncRequestBody;
 import software.amazon.awssdk.core.async.BlockingInputStreamAsyncRequestBody;
 import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.core.SdkPlugin;
+import software.amazon.awssdk.core.SdkServiceClientConfiguration;
+import software.amazon.awssdk.core.interceptor.Context;
+import software.amazon.awssdk.core.interceptor.ExecutionAttributes;
+import software.amazon.awssdk.core.interceptor.ExecutionInterceptor;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.AbortMultipartUploadRequest;
+import software.amazon.awssdk.services.s3.model.CompleteMultipartUploadResponse;
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 import software.amazon.awssdk.services.s3.model.CopyObjectResponse;
+import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
+import software.amazon.awssdk.services.s3.model.CreateMultipartUploadResponse;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectResponse;
 
@@ -233,11 +248,18 @@ public class S3FileSystem extends AbstractFileSystem {
    * @throws FileSystemException If an error occurs during the copy operation.
    */
   public void copy( S3FileObject src, S3FileObject dest ) throws FileSystemException {
+    copy( src, dest, null );
+  }
+
+  public void copy( S3FileObject src, S3FileObject dest, BooleanSupplier cancellation ) throws FileSystemException {
+    S3Transfer transfer = cancellation == null ? null : new S3Transfer( getS3AsyncClient(), cancellation );
     try {
       if ( legacyS3UrisEnabled && src.isLegacyS3UrisEnabled() && dest.isLegacyS3UrisEnabled() ) {
-        getLegacyUriSupport().executeCopy( src.bucketName, src.key, dest.bucketName, dest.key, this::copyObject );
+        getLegacyUriSupport().executeCopy( src.bucketName, src.key, dest.bucketName, dest.key,
+          ( sourceBucket, sourceKey, destinationBucket, destinationKey ) ->
+            copyObject( sourceBucket, sourceKey, destinationBucket, destinationKey, transfer ) );
       } else {
-        copyObject( src.bucketName, src.key, dest.bucketName, dest.key );
+        copyObject( src.bucketName, src.key, dest.bucketName, dest.key, transfer );
       }
     } catch ( CompletionException | SdkException e ) {
       throw new FileSystemException( "vfs.provider/copy-file.error", e, src.getQualifiedName(),
@@ -246,11 +268,124 @@ public class S3FileSystem extends AbstractFileSystem {
   }
 
   private CopyObjectResponse copyObject( String sourceBucket, String sourceKey, String destinationBucket,
-                                         String destinationKey ) throws FileSystemException {
-    return getS3AsyncClient().copyObject( CopyObjectRequest.builder()
+                                         String destinationKey, S3Transfer transfer ) throws FileSystemException {
+    CopyObjectRequest request = CopyObjectRequest.builder()
       .sourceBucket( sourceBucket ).sourceKey( sourceKey )
       .destinationBucket( destinationBucket ).destinationKey( destinationKey )
-      .build() ).join();
+      .build();
+    return transfer == null ? getS3AsyncClient().copyObject( request ).join() : transfer.copy( request );
+  }
+
+  /**
+   * Per-transfer cancellation: SDK-generated multipart requests inherit this interceptor, so Stop
+   * prevents further parts and completion without closing a client shared by other operations.
+   */
+  static class S3Transfer implements ExecutionInterceptor, SdkPlugin {
+    private final S3AsyncClient client;
+    private final BooleanSupplier cancellation;
+    private volatile boolean cancelled;
+    private boolean completed;
+    private AbortMultipartUploadRequest abortRequest;
+    private boolean abortRequested;
+
+    S3Transfer( S3AsyncClient client, BooleanSupplier cancellation ) {
+      this.client = client;
+      this.cancellation = cancellation;
+    }
+
+    CopyObjectResponse copy( CopyObjectRequest request ) throws FileSystemException {
+      AwsRequestOverrideConfiguration.Builder configuration = request.overrideConfiguration()
+        .orElseGet( () -> AwsRequestOverrideConfiguration.builder().build() ).toBuilder();
+      AwsRequestOverrideConfiguration overrides = configuration.addPlugin( this ).build();
+      CopyObjectRequest copyRequest = request.toBuilder().overrideConfiguration( overrides ).build();
+      return await( client.copyObject( copyRequest ) );
+    }
+
+    @Override
+    public void configureClient( SdkServiceClientConfiguration.Builder builder ) {
+      builder.overrideConfiguration( cfg -> cfg.addExecutionInterceptor( this ) );
+    }
+
+    @Override
+    public void beforeExecution( Context.BeforeExecution context, ExecutionAttributes attributes ) {
+      checkCancelled();
+    }
+
+    @Override
+    public void beforeTransmission( Context.BeforeTransmission context, ExecutionAttributes attributes ) {
+      checkCancelled();
+    }
+
+    @Override
+    public synchronized void afterExecution( Context.AfterExecution context, ExecutionAttributes attributes ) {
+      if ( context.response() instanceof CreateMultipartUploadResponse response ) {
+        CreateMultipartUploadRequest request = (CreateMultipartUploadRequest) context.request();
+        abortRequest = AbortMultipartUploadRequest.builder()
+          .bucket( request.bucket() ).key( request.key() ).uploadId( response.uploadId() ).build();
+        // Stop may precede the initiation response; retain and abort that late upload ID too.
+        if ( cancelled || cancellation.getAsBoolean() ) {
+          cancel();
+        }
+      } else if ( context.response() instanceof CompleteMultipartUploadResponse
+        || context.response() instanceof CopyObjectResponse ) {
+        completed = true;
+      }
+    }
+
+    private synchronized void checkCancelled() {
+      if ( cancelled || ( !completed && cancellation.getAsBoolean() ) ) {
+        cancel();
+        throw new CancellationException( "S3 transfer stopped" );
+      }
+    }
+
+    private synchronized void cancel() {
+      cancelled = true;
+      if ( !completed && abortRequest != null && !abortRequested ) {
+        abortRequested = true;
+        try {
+          // Abort must not inherit the cancellation interceptor.
+          client.abortMultipartUpload( abortRequest ).whenComplete( ( response, failure ) -> {
+            if ( failure != null ) {
+              logger.warn( "Could not abort stopped S3 multipart transfer", failure );
+            }
+          } );
+        } catch ( RuntimeException e ) {
+          logger.warn( "Could not abort stopped S3 multipart transfer", e );
+        }
+      }
+    }
+
+    <T> T await( CompletableFuture<T> future ) throws FileSystemException {
+      while ( true ) {
+        try {
+          checkCancelled();
+          T result = future.get( 100, TimeUnit.MILLISECONDS );
+          checkCancelled();
+          return result;
+        } catch ( TimeoutException ignored ) {
+          // Observe Stop instead of blocking indefinitely in join().
+        } catch ( InterruptedException | CancellationException e ) {
+          cancel();
+          if ( e instanceof InterruptedException ) {
+            Thread.currentThread().interrupt();
+          }
+          throw new CancelledException( e );
+        } catch ( ExecutionException e ) {
+          if ( cancelled || cancellation.getAsBoolean() ) {
+            cancel();
+            throw new CancelledException( e );
+          }
+          throw new CompletionException( e.getCause() );
+        }
+      }
+    }
+
+    static class CancelledException extends FileSystemException {
+      CancelledException( Throwable cause ) {
+        super( "vfs.provider/copy-file.error", cause );
+      }
+    }
   }
 
 }
