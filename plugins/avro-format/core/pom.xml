@@ -19,6 +19,7 @@
     <maven.build.timestamp.format>yyyy/MM/dd hh\:mm</maven.build.timestamp.format>
     <commons-lang.version>2.6</commons-lang.version>
     <pdi.version>11.0.0.0-SNAPSHOT</pdi.version>
+    <zstd-jni.version>1.5.7-27</zstd-jni.version>
   </properties>
 
   <build>
@@ -127,6 +128,12 @@
           <artifactId>org.eclipse.equinox.common</artifactId>
         </exclusion>
       </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.github.luben</groupId>
+      <artifactId>zstd-jni</artifactId>
+      <version>${zstd-jni.version}</version>
+      <scope>test</scope>
     </dependency>
     <!-- SWT is required to compile, any version of any architecture will work -->
     <dependency>
