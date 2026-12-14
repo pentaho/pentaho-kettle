@@ -84,6 +84,17 @@ public class PdiContentProviderUserSetVariablesTest {
       org.mockito.ArgumentMatchers.anyString() );
   }
 
+  @Test
+  public void getVariablesDoesNotSetInternalUserSetVariables() {
+    try ( MockedConstruction<TransMeta> ignored = mockTransMetaConstruction() ) {
+      new PdiContentProvider().getVariables( (Object) transformation,
+        Map.of( "Internal.Job.Filename.Directory", "/stale/dir" ) );
+    }
+
+    assertNull( metadataParents.get( 0 ).getVariable( "Internal.Job.Filename.Directory" ) );
+    verify( transMetas.get( 0 ), never() ).setVariable( "Internal.Job.Filename.Directory", "/stale/dir" );
+  }
+
   private MockedConstruction<TransMeta> mockTransMetaConstruction() {
     return mockConstruction( TransMeta.class, ( transMeta, context ) -> {
       VariableSpace parent = (VariableSpace) context.arguments().get( 3 );

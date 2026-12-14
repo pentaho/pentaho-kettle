@@ -123,7 +123,7 @@ public class PdiContentProvider implements IPdiContentProvider {
     return getVariables( kettleFilePath, Collections.emptyMap() );
   }
 
-  // No @Override: platform builds without the user-set variables method do not declare it.
+  @Override
   public Map<String, String> getVariables( String kettleFilePath, Map<String, String> userSetVariables ) {
     Map<String, String> userVariables = new HashMap<>();
 
@@ -156,6 +156,7 @@ public class PdiContentProvider implements IPdiContentProvider {
     return getVariables( obj, Collections.emptyMap() );
   }
 
+  @Override
   public Map<String, String> getVariables( Object obj, Map<String, String> userSetVariables ) {
     Map<String, String> userVariables = new HashMap<>();
 
@@ -233,11 +234,16 @@ public class PdiContentProvider implements IPdiContentProvider {
   private void applyUserSetVariables( VariableSpace variableSpace, Map<String, String> userSetVariables ) {
     if ( userSetVariables != null ) {
       userSetVariables.forEach( ( name, value ) -> {
-        if ( StringUtils.isNotEmpty( name ) && StringUtils.isNotEmpty( value ) ) {
+        // Kettle sets Internal variables itself, so a user-set value would show stale data.
+        if ( StringUtils.isNotEmpty( name ) && StringUtils.isNotEmpty( value ) && !isInternalVariable( name ) ) {
           variableSpace.setVariable( name, value );
         }
       } );
     }
+  }
+
+  private boolean isInternalVariable( String name ) {
+    return name.startsWith( Const.INTERNAL_VARIABLE_PREFIX + "." );
   }
 
   private void filterInternalVariables( Map<String, String> variables ) {
@@ -245,7 +251,7 @@ public class PdiContentProvider implements IPdiContentProvider {
     Internal variables, then it won't show the Internal variable screen.*/
     if ( ValueMetaString.convertStringToBoolean( System.getProperty( Const.HIDE_INTERNAL_VARIABLES,
       Const.HIDE_INTERNAL_VARIABLES_DEFAULT ) ) ) {
-      variables.keySet().removeIf( key -> key.contains( "Internal." ) );
+      variables.keySet().removeIf( this::isInternalVariable );
     }
   }
 
