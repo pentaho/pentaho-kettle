@@ -13,12 +13,15 @@
 
 package org.pentaho.di.trans.steps.symmetriccrypto.symmetricalgorithm;
 
+import java.io.InputStream;
+
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.apache.commons.codec.binary.Hex;
+import org.apache.commons.io.IOUtils;
 import org.apache.commons.vfs2.FileObject;
 import org.pentaho.di.core.bowl.Bowl;
 import org.pentaho.di.core.Const;
@@ -122,9 +125,12 @@ public class SymmetricCrypto {
       if ( !file.exists() ) {
         throw new CryptoException( BaseMessages.getString( PKG, "SymmetricCrypto.CanNotFindFile", file.getName() ) );
       }
-      byte[] KeyBytes = new byte[(int) file.getContent().getSize()];
+      byte[] keyBytes;
+      try ( InputStream in = file.getContent().getInputStream() ) {
+        keyBytes = IOUtils.toByteArray( in );
+      }
 
-      setSecretKey( KeyBytes );
+      setSecretKey( keyBytes );
 
     } catch ( Exception e ) {
       throw new CryptoKeyException( e );
