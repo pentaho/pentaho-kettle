@@ -170,7 +170,7 @@ public JSONObject getEOLFormatsAction() {
     JSONObject response = new JSONObject();
     JSONArray array = new JSONArray();
     for ( String format : TextFileOutputMeta.formatMapperLineTerminator ) {
-      array.add( BaseMessages.getString( PKG, "S3FileOutputDialog.Format." + format ) );
+      array.add( BaseMessages.getString( TextFileOutputMeta.class, "TextFileOutputDialog.Format." + format ) );
     }
     response.put( FORMATS_KEY, array );
     return response;

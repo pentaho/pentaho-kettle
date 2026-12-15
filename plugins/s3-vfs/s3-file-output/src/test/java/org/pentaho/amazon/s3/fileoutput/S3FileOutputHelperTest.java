@@ -81,7 +81,12 @@ public class S3FileOutputHelperTest extends TestCase {
   public void testGetEOLFormatsActionReturnsFormatsArray() {
     S3FileOutputHelper helper = new S3FileOutputHelper();
     JSONObject result = helper.getEOLFormatsAction();
-    assertNotNull( result.get( "formats" ) );
+    JSONArray formats = (JSONArray) result.get( "formats" );
+    assertNotNull( formats );
+    assertFalse( formats.isEmpty() );
+    for ( Object label : formats ) {
+      assertFalse( label.toString().startsWith( "!" ) );
+    }
   }
 
   public void testShowFilesActionReturnsFilteredFiles() {
