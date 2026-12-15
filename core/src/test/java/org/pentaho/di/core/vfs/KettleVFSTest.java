@@ -19,12 +19,18 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assume.assumeTrue;
 
 
 import org.junit.Test;
-
-
+import org.pentaho.di.core.bowl.DefaultBowl;
+import org.pentaho.di.core.variables.Variables;
+import org.apache.commons.vfs2.FileObject;
+import org.apache.commons.vfs2.FileSystemOptions;
 import java.io.File;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 
 public class KettleVFSTest {
@@ -103,6 +109,79 @@ public class KettleVFSTest {
 
     String testNormalizePath = KettleVFS.normalizePath( vfsFilename, null );
     assertEquals( new File( vfsFilename ).getAbsolutePath(), testNormalizePath );
+  }
+
+  @Test
+  public void testNormalizePathPreservesLocalFilenameCharacters() {
+    File file = new File( "report directory/input #+%20% \u00e9.ktr" ).getAbsoluteFile();
+    String normalized = KettleVFS.normalizePath( file.getPath(), null );
+    assertEquals( file.getAbsolutePath(), normalized );
+    assertEquals( "file:/tmp/input%20name.ktr",
+      KettleVFS.normalizePath( "file:/tmp/input%20name.ktr", "file" ) );
+    assertEquals( "hdfs://host/input%20name.ktr",
+      KettleVFS.normalizePath( "hdfs://host/input%20name.ktr", "hdfs" ) );
+  }
+
+  @Test
+  public void testGetFileObjectLoadsSpecialCharacterFilename() throws Exception {
+    Path directory = Files.createTempDirectory( "report directory #+% \u00e9 " );
+    Path path = directory.resolve( "input #+%20% \u00e9.ktr" );
+    try {
+      Files.write( path, new byte[] { 42 } );
+      IKettleVFS vfs = KettleVFS.getInstance( DefaultBowl.getInstance() );
+      for ( String filename : new String[] { path.toString(), path.toFile().toURI().toString() } ) {
+        for ( FileSystemOptions options : new FileSystemOptions[] { null, new FileSystemOptions() } ) {
+          try ( FileObject file = vfs.getFileObject( filename, new Variables(), options );
+                InputStream input = file.getContent().getInputStream() ) {
+            assertEquals( 42, input.read() );
+          }
+        }
+      }
+    } finally {
+      Files.deleteIfExists( path );
+      Files.deleteIfExists( directory );
+    }
+  }
+
+  @Test
+  public void testGetFileObjectLoadsRelativeFilenameContainingColon() throws Exception {
+    assumeTrue( File.separatorChar == '/' );
+    Path directory = Files.createTempDirectory( "kettle-vfs-relative-" );
+    Path path = directory.resolve( "input:2026%20.ktr" );
+    Path decodedPath = directory.resolve( "input:2026 .ktr" );
+    try {
+      Files.write( path, new byte[] { 42 } );
+      Files.write( decodedPath, new byte[] { 13 } );
+      String filename = Path.of( "" ).toAbsolutePath().relativize( path.toAbsolutePath() ).toString();
+      IKettleVFS vfs = KettleVFS.getInstance( DefaultBowl.getInstance() );
+      for ( FileSystemOptions options : new FileSystemOptions[] { null, new FileSystemOptions() } ) {
+        try ( FileObject file = vfs.getFileObject( filename, new Variables(), options );
+              InputStream input = file.getContent().getInputStream() ) {
+          assertEquals( 42, input.read() );
+        }
+      }
+    } finally {
+      Files.deleteIfExists( path );
+      Files.deleteIfExists( decodedPath );
+      Files.deleteIfExists( directory );
+    }
+  }
+
+  @Test
+  public void testGetFileObjectPreservesUnrecognizedSchemeResolution() throws Exception {
+    IKettleVFS vfs = KettleVFS.getInstance( DefaultBowl.getInstance() );
+    for ( String filename : new String[] {
+      "unregistered+provider.1-test:input%20name.ktr",
+      "unregistered+provider.1-test://host/input%20name.ktr"
+    } ) {
+      for ( FileSystemOptions options : new FileSystemOptions[] { null, new FileSystemOptions() } ) {
+        try ( FileObject expected = KettleVFS.getInstance().getFileSystemManager()
+                .resolveFile( KettleVFS.normalizePath( filename, null ), options );
+              FileObject actual = vfs.getFileObject( filename, new Variables(), options ) ) {
+          assertEquals( expected.getName(), actual.getName() );
+        }
+      }
+    }
   }
 
   @Test
