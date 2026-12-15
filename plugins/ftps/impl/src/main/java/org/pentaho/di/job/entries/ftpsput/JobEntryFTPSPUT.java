@@ -61,7 +61,7 @@ import java.util.regex.Pattern;
         description = "JobEntry.FTPSPut.Tooltip",
         categoryDescription = "i18n:org.pentaho.di.job:JobCategory.Category.FileTransfer",
         image = "PFTPS.svg",
-        documentationUrl = "http://wiki.pentaho.com/display/EAI/Put+a+file+with+FTPS" )
+        documentationUrl = "http://wiki.pentaho.com/display/EAI/Upload+files+to+FTPS" )
 public class JobEntryFTPSPUT extends JobEntryBase implements Cloneable, JobEntryInterface {
   private static Class<?> PKG = JobEntryFTPSPUT.class; // for i18n purposes, needed by Translator2!!
 

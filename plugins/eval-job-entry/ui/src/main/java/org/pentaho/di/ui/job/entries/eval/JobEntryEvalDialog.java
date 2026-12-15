@@ -60,7 +60,8 @@ import org.pentaho.di.ui.trans.step.BaseStepDialog;
  * @author Matt
  * @since 19-06-2003
  */
-@PluginDialog( id = "EVAL", image = "EVAL.svg", pluginType = PluginDialog.PluginType.JOBENTRY )
+@PluginDialog( id = "EVAL", image = "EVAL.svg", pluginType = PluginDialog.PluginType.JOBENTRY,
+    documentationUrl = "http://wiki.pentaho.com/display/EAI/JavaScript+%28job+entry%29" )
 public class JobEntryEvalDialog extends JobEntryDialog implements JobEntryDialogInterface {
   private static Class<?> PKG = JobEntryEval.class; // for i18n purposes, needed by Translator2!!
 
