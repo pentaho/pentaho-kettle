@@ -22,6 +22,7 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.mockito.MockedStatic;
+import org.mockito.stubbing.Answer;
 import org.pentaho.di.core.bowl.DefaultBowl;
 import org.pentaho.di.core.Result;
 import org.pentaho.di.core.RowMetaAndData;
@@ -29,6 +30,8 @@ import org.pentaho.di.core.database.DatabaseMeta;
 import org.pentaho.di.core.logging.KettleLogStore;
 import org.pentaho.di.core.logging.LogLevel;
 import org.pentaho.di.core.row.value.ValueMetaString;
+import org.pentaho.di.core.vfs.CancelMonitor;
+import org.pentaho.di.core.vfs.CancellableFileCopy;
 import org.pentaho.di.core.vfs.IKettleVFS;
 import org.pentaho.di.core.vfs.KettleVFS;
 import org.pentaho.di.core.xml.XMLHandler;
@@ -39,7 +42,6 @@ import org.pentaho.di.trans.steps.named.cluster.NamedClusterEmbedManager;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
 import static org.junit.Assert.assertEquals;
@@ -48,6 +50,7 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyString;
 import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.contains;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.eq;
@@ -58,6 +61,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 public class JobEntryCopyFilesTest {
   private JobEntryCopyFiles entry;
@@ -189,23 +193,33 @@ public class JobEntryCopyFilesTest {
   }
 
   @Test
-  public void folderSelectorCancellationSkipsPostCopyActions() throws Exception {
-    assertSelectorCancellation( FileType.FOLDER, false, false );
+  public void folderCopyCancellationSkipsPostCopyActions() throws Exception {
+    assertCopyCancellation( FileType.FOLDER, false, null );
   }
 
   @Test
-  public void oneFileSelectorCancellationSkipsPostCopyActions() throws Exception {
-    assertSelectorCancellation( FileType.FILE, false, false );
+  public void oneFileCopyCancellationSkipsPostCopyActions() throws Exception {
+    assertCopyCancellation( FileType.FILE, false, null );
   }
 
   @Test
-  public void oneToOneSelectorCancellationSkipsPostCopyActions() throws Exception {
-    assertSelectorCancellation( FileType.FILE, true, false );
+  public void oneToOneCopyCancellationSkipsPostCopyActions() throws Exception {
+    assertCopyCancellation( FileType.FILE, true, null );
   }
 
   @Test
   public void cancelledCopyExceptionIsNotReportedAsFailure() throws Exception {
-    assertSelectorCancellation( FileType.FOLDER, false, true );
+    assertCopyCancellation( FileType.FOLDER, false, new FileSystemException( "Copy cancelled" ) );
+  }
+
+  @Test
+  public void concurrentCopyFailureIsLoggedAtDebugAfterStop() throws Exception {
+    assertCopyCancellation( FileType.FOLDER, false, new IllegalStateException( "Copy failed during Stop" ) );
+  }
+
+  @Test
+  public void ordinaryVfsCopyKeepsTwoArgumentCall() throws Exception {
+    assertCopyCancellation( FileType.FOLDER, false, null, false );
   }
 
   private Job configureCopyRows() {
@@ -242,21 +256,29 @@ public class JobEntryCopyFilesTest {
     Result result = entry.execute( previousResult, 0 );
 
     assertStopped( result, 0 );
-    verify( entry ).processFileFolder( eq( "source1" ), eq( "destination1" ), eq( EMPTY ), eq( parentJob ),
-      eq( result ) );
+    verify( entry ).processFileFolder( "source1", "destination1", EMPTY, parentJob, result );
     verify( entry, times( 1 ) ).processFileFolder( anyString(), anyString(), anyString(), eq( parentJob ),
       any( Result.class ) );
   }
 
-  private void assertSelectorCancellation( FileType sourceType, boolean destinationIsFile, boolean throwOnStop )
+  private void assertCopyCancellation( FileType sourceType, boolean destinationIsFile, Exception failure )
+    throws Exception {
+    assertCopyCancellation( sourceType, destinationIsFile, failure, true );
+  }
+
+  private void assertCopyCancellation( FileType sourceType, boolean destinationIsFile, Exception failure,
+                                       boolean cancellable )
     throws Exception {
     Job parentJob = configureCopyRows();
+    doReturn( true ).when( entry ).isDebug();
     entry.setDestinationIsAFile( destinationIsFile );
     entry.setRemoveSourceFiles( true );
     entry.setAddresultfilesname( true );
     entry.setIncludeSubfolders( true );
     FileObject source = mock( FileObject.class );
-    FileObject destination = mock( FileObject.class );
+    FileObject destination = cancellable
+      ? mock( FileObject.class, withSettings().extraInterfaces( CancellableFileCopy.class ) )
+      : mock( FileObject.class );
     FileObject folder = mock( FileObject.class );
     FileName sourceName = mock( FileName.class );
     when( source.exists() ).thenReturn( true );
@@ -271,20 +293,26 @@ public class JobEntryCopyFilesTest {
     IKettleVFS vfs = mock( IKettleVFS.class );
     when( vfs.getFileObject( "source1", entry ) ).thenReturn( source );
     when( vfs.getFileObject( "destination1", entry ) ).thenReturn( destination );
-    doAnswer( invocation -> {
+    Answer<Void> copy = invocation -> {
       FileSelector selector = invocation.getArgument( 1 );
-      assertTrue( selector instanceof BooleanSupplier );
-      BooleanSupplier cancellation = (BooleanSupplier) selector;
-      assertFalse( cancellation.getAsBoolean() );
+      assertFalse( selector instanceof CancelMonitor );
+      CancelMonitor cancellation = cancellable ? invocation.getArgument( 2 ) : parentJob::isStopped;
+      assertFalse( cancellation.isCanceled() );
       entry.list_files_remove.add( "source1" );
       entry.list_add_result.add( "destination1" );
       when( parentJob.isStopped() ).thenReturn( true );
-      assertTrue( cancellation.getAsBoolean() );
-      if ( throwOnStop ) {
-        throw new FileSystemException( "Copy cancelled" );
+      assertTrue( cancellation.isCanceled() );
+      if ( failure != null ) {
+        throw failure;
       }
       return null;
-    } ).when( destination ).copyFrom( any( FileObject.class ), any( FileSelector.class ) );
+    };
+    if ( cancellable ) {
+      doAnswer( copy ).when( (CancellableFileCopy) destination )
+        .copyFrom( any( FileObject.class ), any( FileSelector.class ), any( CancelMonitor.class ) );
+    } else {
+      doAnswer( copy ).when( destination ).copyFrom( any( FileObject.class ), any( FileSelector.class ) );
+    }
 
     try ( MockedStatic<KettleVFS> kettleVFS = mockStatic( KettleVFS.class ) ) {
       kettleVFS.when( () -> KettleVFS.getInstance( DefaultBowl.getInstance() ) ).thenReturn( vfs );
@@ -293,7 +321,13 @@ public class JobEntryCopyFilesTest {
 
       assertStopped( result, 0 );
       assertTrue( result.getResultFiles().isEmpty() );
-      verify( destination ).copyFrom( any( FileObject.class ), any( FileSelector.class ) );
+      if ( cancellable ) {
+        verify( (CancellableFileCopy) destination )
+          .copyFrom( any( FileObject.class ), any( FileSelector.class ), any( CancelMonitor.class ) );
+        verify( destination, never() ).copyFrom( any( FileObject.class ), any( FileSelector.class ) );
+      } else {
+        verify( destination ).copyFrom( any( FileObject.class ), any( FileSelector.class ) );
+      }
       verify( source, never() ).delete();
       verify( destination, never() ).delete();
       verify( vfs, never() ).getFileObject( "source2", entry );
@@ -301,6 +335,9 @@ public class JobEntryCopyFilesTest {
       verify( destination, atLeast( 1 ) ).close();
       verify( entry, never() ).logError( anyString() );
       verify( entry, never() ).logError( anyString(), any( Throwable.class ) );
+      if ( failure != null ) {
+        verify( entry ).logDebug( contains( failure.getMessage() ) );
+      }
     }
   }
 

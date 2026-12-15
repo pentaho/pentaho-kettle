@@ -27,7 +27,6 @@ import java.util.ArrayList;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.Iterator;
-import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -49,6 +48,7 @@ import org.pentaho.di.core.exception.KettleDatabaseException;
 import org.pentaho.di.core.exception.KettleException;
 import org.pentaho.di.core.exception.KettleXMLException;
 import org.pentaho.di.core.variables.VariableSpace;
+import org.pentaho.di.core.vfs.CancellableFileCopy;
 import org.pentaho.di.core.vfs.IKettleVFS;
 import org.pentaho.di.core.vfs.KettleVFS;
 import org.pentaho.di.core.xml.XMLHandler;
@@ -493,9 +493,9 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
               // Source is a file, destination is a folder
               // Copy the file to the destination folder
 
-              destinationfilefolder.copyFrom( sourcefilefolder.getParent(), new TextOneFileSelector(
+              CancellableFileCopy.copyFrom( destinationfilefolder, sourcefilefolder.getParent(), new TextOneFileSelector(
                 sourcefilefolder.getParent().toString(), sourcefilefolder.getName().getBaseName(),
-                destinationfilefolder.toString() ) );
+                destinationfilefolder.toString() ), parentJob::isStopped );
               if ( isDetailed() ) {
                 logDetailed( BaseMessages.getString( PKG, "JobCopyFiles.Log.FileCopied", KettleVFS.getFriendlyURI( sourcefilefolder ),
                         KettleVFS.getFriendlyURI( destinationfilefolder ) ) );
@@ -504,8 +504,8 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
             } else if ( sourcefilefolder.getType().equals( FileType.FILE ) && destination_is_a_file ) {
               // Source is a file, destination is a file
 
-              destinationfilefolder.copyFrom( sourcefilefolder, new TextOneToOneFileSelector(
-                destinationfilefolder ) );
+              CancellableFileCopy.copyFrom( destinationfilefolder, sourcefilefolder, new TextOneToOneFileSelector(
+                destinationfilefolder ), parentJob::isStopped );
             } else {
               // Both source and destination are folders
               if ( isDetailed() ) {
@@ -517,7 +517,8 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
               TextFileSelector textFileSelector =
                 new TextFileSelector( sourcefilefolder, destinationfilefolder, realWildcard, parentJob );
               try {
-                destinationfilefolder.copyFrom( sourcefilefolder, textFileSelector );
+                CancellableFileCopy.copyFrom( destinationfilefolder, sourcefilefolder, textFileSelector,
+                  parentJob::isStopped );
               } finally {
                 textFileSelector.shutdown();
               }
@@ -615,6 +616,9 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
       }
     } catch ( FileSystemException fse ) {
       if ( parentJob.isStopped() ) {
+        if ( isDebug() ) {
+          logDebug( Const.getStackTracker( fse ) );
+        }
         return false;
       }
       logError( BaseMessages.getString( PKG, "JobCopyFiles.Error.Exception.CopyProcessFileSystemException", fse
@@ -626,6 +630,9 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
       }
     } catch ( Exception e ) {
       if ( parentJob.isStopped() ) {
+        if ( isDebug() ) {
+          logDebug( Const.getStackTracker( e ) );
+        }
         return false;
       }
       logError( BaseMessages.getString(
@@ -653,7 +660,7 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
     return entrystatus;
   }
 
-  private class TextOneToOneFileSelector implements FileSelector, BooleanSupplier {
+  private class TextOneToOneFileSelector implements FileSelector {
     FileObject destfile = null;
 
     public TextOneToOneFileSelector( FileObject destinationfile ) {
@@ -719,10 +726,6 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
     public boolean traverseDescendents( FileSelectInfo info ) {
       return false;
     }
-
-    public boolean getAsBoolean() {
-      return parentJob.isStopped();
-    }
   }
 
   private boolean CreateDestinationFolder( FileObject filefolder ) {
@@ -763,7 +766,7 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
     return false;
   }
 
-  private class TextFileSelector implements FileSelector, BooleanSupplier {
+  private class TextFileSelector implements FileSelector {
     String fileWildcard = null;
     String sourceFolder = null;
     String destinationFolder = null;
@@ -998,10 +1001,6 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
       return ( traverseCount++ == 0 || include_subfolders );
     }
 
-    public boolean getAsBoolean() {
-      return parentjob.isStopped();
-    }
-
     public void shutdown() {
       if ( destinationFolderObject != null ) {
         try {
@@ -1013,7 +1012,7 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
     }
   }
 
-  private class TextOneFileSelector implements FileSelector, BooleanSupplier {
+  private class TextOneFileSelector implements FileSelector {
     String filename = null;
     String foldername = null;
     String destfolder = null;
@@ -1094,10 +1093,6 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
 
     public boolean traverseDescendents( FileSelectInfo info ) {
       return ( traverseCount++ == 0 || include_subfolders );
-    }
-
-    public boolean getAsBoolean() {
-      return parentJob.isStopped();
     }
   }
 

@@ -19,7 +19,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
-import java.util.function.BooleanSupplier;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
@@ -31,6 +30,8 @@ import org.apache.commons.vfs2.provider.AbstractFileName;
 import org.apache.commons.vfs2.provider.AbstractFileObject;
 import org.apache.commons.vfs2.util.FileObjectUtils;
 import org.pentaho.di.connections.vfs.provider.ConnectionFileObject;
+import org.pentaho.di.core.vfs.CancelMonitor;
+import org.pentaho.di.core.vfs.CancellableFileCopy;
 import org.pentaho.s3.vfs.S3FileSystem.S3Transfer;
 import org.pentaho.s3.vfs.client.S3TypeFetcher;
 import org.slf4j.Logger;
@@ -54,7 +55,7 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.S3Object;
 import com.google.common.annotations.VisibleForTesting;
 
-public class S3FileObject extends AbstractFileObject<S3FileSystem> {
+public class S3FileObject extends AbstractFileObject<S3FileSystem> implements CancellableFileCopy {
   public static final String DELIMITER = "/";
 
   private static final Logger logger = LoggerFactory.getLogger( S3FileObject.class );
@@ -337,7 +338,12 @@ public class S3FileObject extends AbstractFileObject<S3FileSystem> {
    */
   @Override
   public void copyFrom( final FileObject file, final FileSelector selector ) throws FileSystemException {
-    BooleanSupplier cancellation = selector instanceof BooleanSupplier ? (BooleanSupplier) selector : null;
+    copyFrom( file, selector, null );
+  }
+
+  @Override
+  public void copyFrom( final FileObject file, final FileSelector selector, CancelMonitor cancellation )
+    throws FileSystemException {
     checkCancelled( cancellation );
     if ( !FileObjectUtils.exists( file ) ) {
       throw new FileSystemException( "vfs.provider/copy-missing-file.error", file );
@@ -411,7 +417,7 @@ public class S3FileObject extends AbstractFileObject<S3FileSystem> {
    * @throws FileSystemException If an error occurs during the copy operation.
    */
   private void copySingleFileFrom( final FileObject src, final S3FileObject dst,
-                                   BooleanSupplier cancellation ) throws FileSystemException {
+                                   CancelMonitor cancellation ) throws FileSystemException {
     checkCancelled( cancellation );
     S3FileObject s3Src = extractDelegateS3FileObject( src );
     FileSystemException copyException = null;
@@ -444,8 +450,8 @@ public class S3FileObject extends AbstractFileObject<S3FileSystem> {
     }
   }
 
-  private static void checkCancelled( BooleanSupplier cancellation ) throws FileSystemException {
-    if ( cancellation != null && cancellation.getAsBoolean() ) {
+  private static void checkCancelled( CancelMonitor cancellation ) throws FileSystemException {
+    if ( cancellation != null && cancellation.isCanceled() ) {
       throw new S3Transfer.CancelledException( new CancellationException( "S3 transfer stopped" ) );
     }
   }

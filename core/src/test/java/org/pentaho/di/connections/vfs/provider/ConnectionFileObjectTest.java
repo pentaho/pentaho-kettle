@@ -30,6 +30,8 @@ import org.junit.Before;
 import org.junit.Test;
 import org.pentaho.di.connections.ConnectionManager;
 import org.pentaho.di.connections.vfs.VFSConnectionManagerHelper;
+import org.pentaho.di.core.vfs.CancelMonitor;
+import org.pentaho.di.core.vfs.CancellableFileCopy;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -37,15 +39,19 @@ import java.io.OutputStream;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 public class ConnectionFileObjectTest {
   ConnectionFileObject fileObject;
@@ -218,6 +224,67 @@ public class ConnectionFileObjectTest {
     fileObject.copyFrom( fromFileObject, fileSelector );
 
     verify( resolvedFileObject, times( 1 ) ).copyFrom( fromFileObject, fileSelector );
+  }
+
+  @Test
+  public void testCancellableCopyFallsBackForOrdinaryProvider() throws FileSystemException {
+    FileObject source = mock( FileObject.class );
+    FileSelector selector = mock( FileSelector.class );
+    CancelMonitor cancellation = () -> false;
+
+    CancellableFileCopy.copyFrom( fileObject, source, selector, cancellation );
+
+    verify( resolvedFileObject ).copyFrom( source, selector );
+  }
+
+  @Test
+  public void testCancellableCopyReachesProviderThroughNestedWrappers() throws FileSystemException {
+    AbstractFileObject<?> provider = mock( AbstractFileObject.class,
+      withSettings().extraInterfaces( CancellableFileCopy.class ) );
+    ConnectionFileObject inner = new ResolvedConnectionFileObject( fileName, connectionFileSystem, provider );
+    ConnectionFileObject outer = new ResolvedConnectionFileObject( fileName, connectionFileSystem, inner );
+    FileObject source = mock( FileObject.class );
+    FileSelector selector = mock( FileSelector.class );
+    CancelMonitor cancellation = () -> false;
+
+    CancellableFileCopy.copyFrom( outer, source, selector, cancellation );
+
+    verify( (CancellableFileCopy) provider ).copyFrom( source, selector, cancellation );
+    verify( provider, never() ).copyFrom( source, selector );
+  }
+
+  @Test
+  public void testOrdinaryCopyRemainsOrdinaryForCancellableProvider() throws FileSystemException {
+    AbstractFileObject<?> provider = mock( AbstractFileObject.class,
+      withSettings().extraInterfaces( CancellableFileCopy.class ) );
+    ConnectionFileObject wrapper = new ResolvedConnectionFileObject( fileName, connectionFileSystem, provider );
+    FileObject source = mock( FileObject.class );
+    FileSelector selector = mock( FileSelector.class );
+
+    wrapper.copyFrom( source, selector );
+
+    verify( provider ).copyFrom( source, selector );
+    verify( (CancellableFileCopy) provider, never() ).copyFrom( any(), any(), any() );
+  }
+
+  @Test
+  public void testCancellableCopyPreservesProviderException() throws FileSystemException {
+    AbstractFileObject<?> provider = mock( AbstractFileObject.class,
+      withSettings().extraInterfaces( CancellableFileCopy.class ) );
+    ConnectionFileObject wrapper = new ResolvedConnectionFileObject( fileName, connectionFileSystem, provider );
+    FileObject source = mock( FileObject.class );
+    FileSelector selector = mock( FileSelector.class );
+    CancelMonitor cancellation = () -> true;
+    FileSystemException failure = new FileSystemException( "Copy cancelled" );
+    doThrow( failure ).when( (CancellableFileCopy) provider ).copyFrom( source, selector, cancellation );
+
+    try {
+      CancellableFileCopy.copyFrom( wrapper, source, selector, cancellation );
+      fail( "Expected the provider's exception" );
+    } catch ( FileSystemException exception ) {
+      assertSame( failure, exception );
+    }
+    verify( provider, never() ).copyFrom( source, selector );
   }
 
   @Test

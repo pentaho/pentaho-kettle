@@ -172,17 +172,17 @@ class S3TransferTest {
   }
 
   @Test
-  void stopBeforeAwaitDoesNotRequireTheRootFutureToBeCancelled() {
+  void stopBeforeAwaitCancelsTheRootFuture() {
     CompletableFuture<Object> pending = new CompletableFuture<>();
     stopped.set( true );
 
     assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( pending ) );
 
-    assertFalse( pending.isDone(), "Stopping must not rely on root future cancellation to clean up SDK children" );
+    assertTrue( pending.isCancelled() );
   }
 
   @Test
-  void stopWhileCopyIsPendingReturnsWithoutClosingTheClientOrCancellingTheRoot() throws Exception {
+  void stopWhileCopyIsPendingCancelsTheRootWithoutClosingTheClient() throws Exception {
     CompletableFuture<CopyObjectResponse> pending = new CompletableFuture<>();
     CountDownLatch requested = new CountDownLatch( 1 );
     when( client.copyObject( any( CopyObjectRequest.class ) ) ).thenAnswer( invocation -> {
@@ -198,7 +198,7 @@ class S3TransferTest {
     stopped.set( true );
 
     result.get( WAIT_SECONDS, TimeUnit.SECONDS );
-    assertFalse( pending.isDone() );
+    assertTrue( pending.isCancelled() );
     verify( client, never() ).abortMultipartUpload( any( AbortMultipartUploadRequest.class ) );
   }
 
@@ -223,6 +223,7 @@ class S3TransferTest {
     CompletableFuture<Object> pending = new CompletableFuture<>();
     assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( pending ) );
 
+    assertTrue( pending.isCancelled() );
     rememberMultipartUpload();
     rememberMultipartUpload();
     ExecutionAttributes attributes = new ExecutionAttributes();
@@ -245,7 +246,7 @@ class S3TransferTest {
   }
 
   @Test
-  void stopReturnsWhileCopyAndAbortAreStillPending() throws Exception {
+  void stopCancelsCopyWithoutWaitingForPendingAbort() throws Exception {
     rememberMultipartUpload();
     CompletableFuture<Object> copy = new CompletableFuture<>();
     CompletableFuture<AbortMultipartUploadResponse> abort = new CompletableFuture<>();
@@ -260,7 +261,7 @@ class S3TransferTest {
 
     await( abortRequested );
     result.get( WAIT_SECONDS, TimeUnit.SECONDS );
-    assertFalse( copy.isDone(), "Stop must not wait for the outstanding copy" );
+    assertTrue( copy.isCancelled() );
     assertFalse( abort.isDone(), "Stop must not wait for AWS abort cleanup" );
     assertSingleAbortWithoutCancellationInterceptor();
     abort.complete( AbortMultipartUploadResponse.builder().build() );
@@ -301,6 +302,7 @@ class S3TransferTest {
     } );
 
     result.get( WAIT_SECONDS, TimeUnit.SECONDS );
+    assertTrue( pending.isCancelled() );
     assertSingleAbortWithoutCancellationInterceptor();
     assertFalse( Thread.currentThread().isInterrupted(), "The test runner must not be interrupted" );
   }
@@ -385,6 +387,20 @@ class S3TransferTest {
     MultipartHttpClient http = new MultipartHttpClient();
     AtomicReference<CompletableFuture<CopyObjectResponse>> sdkCopy = new AtomicReference<>();
     CountDownLatch completionAttempted = new CountDownLatch( 1 );
+    CountDownLatch completionRejected = new CountDownLatch( 1 );
+    transfer = new S3Transfer( client, stopped::get ) {
+      @Override
+      public void beforeExecution( Context.BeforeExecution context, ExecutionAttributes attributes ) {
+        try {
+          super.beforeExecution( context, attributes );
+        } catch ( CancellationException e ) {
+          if ( context.request() instanceof CompleteMultipartUploadRequest ) {
+            completionRejected.countDown();
+          }
+          throw e;
+        }
+      }
+    };
     ExecutionInterceptor observer = new ExecutionInterceptor() {
       @Override
       public void beforeExecution( Context.BeforeExecution context, ExecutionAttributes attributes ) {
@@ -394,17 +410,7 @@ class S3TransferTest {
       }
     };
     // This client belongs to the test fixture, not to S3Transfer. Only fixture cleanup closes it.
-    try ( S3AsyncClient sdk = S3AsyncClient.builder()
-      .region( Region.US_EAST_1 )
-      .credentialsProvider( StaticCredentialsProvider.create( AwsBasicCredentials.create( "test", "test" ) ) )
-      .endpointOverride( URI.create( "http://s3.invalid" ) )
-      .forcePathStyle( true )
-      .httpClient( http )
-      .overrideConfiguration( cfg -> cfg.apiCallTimeout( Duration.ofSeconds( 20 ) ) )
-      .multipartEnabled( true )
-      .multipartConfiguration( cfg -> cfg.thresholdInBytes( MultipartHttpClient.PART_SIZE )
-        .minimumPartSizeInBytes( MultipartHttpClient.PART_SIZE ) )
-      .build() ) {
+    try ( S3AsyncClient sdk = sdkClient( http ) ) {
       when( client.copyObject( any( CopyObjectRequest.class ) ) ).thenAnswer( invocation -> {
         CompletableFuture<CopyObjectResponse> result = sdk.copyObject( (CopyObjectRequest) invocation.getArgument( 0 ) );
         sdkCopy.set( result );
@@ -426,15 +432,14 @@ class S3TransferTest {
       result.get( WAIT_SECONDS, TimeUnit.SECONDS );
       await( http.aborted );
       assertSingleAbortWithoutCancellationInterceptor();
-      assertFalse( sdkCopy.get().isDone(), "Root cancellation cannot stand in for child request cleanup" );
+      assertTrue( sdkCopy.get().isCancelled() );
 
       // Finishing both in-flight parts must attempt completion, but the propagated interceptor must
-      // reject that generated request before it reaches HTTP. Await the actual SDK root to avoid a
-      // vacuous 'no completion yet' assertion or leaking child work after the test has finished.
+      // reject that generated request before it reaches HTTP. The cancelled root is not evidence
+      // of child cleanup, so wait for the actual generated request to fail.
       http.finishParts();
       await( completionAttempted );
-      assertThrows( java.util.concurrent.ExecutionException.class,
-        () -> sdkCopy.get().get( WAIT_SECONDS, TimeUnit.SECONDS ) );
+      await( completionRejected );
 
       assertEquals( 1, http.requests.stream().filter( r -> r.method() == SdkHttpMethod.DELETE ).count() );
       SdkHttpRequest abort = http.requests.stream().filter( r -> r.method() == SdkHttpMethod.DELETE )
@@ -448,6 +453,63 @@ class S3TransferTest {
     } finally {
       http.close();
     }
+  }
+
+  @Test
+  void sdkMetadataRequestIsCancelledOnStop() throws Exception {
+    assertSdkRequestCancellation( SdkHttpMethod.HEAD, 2 * MultipartHttpClient.PART_SIZE );
+  }
+
+  @Test
+  void sdkSingleRequestCopyIsCancelledOnStop() throws Exception {
+    assertSdkRequestCancellation( SdkHttpMethod.PUT, 1 );
+  }
+
+  @Test
+  void sdkMultipartInitiationIsCancelledOnStop() throws Exception {
+    assertSdkRequestCancellation( SdkHttpMethod.POST, 2 * MultipartHttpClient.PART_SIZE );
+  }
+
+  private void assertSdkRequestCancellation( SdkHttpMethod method, long sourceSize ) throws Exception {
+    MultipartHttpClient http = new MultipartHttpClient( method, sourceSize );
+    AtomicReference<CompletableFuture<CopyObjectResponse>> sdkCopy = new AtomicReference<>();
+    try ( S3AsyncClient sdk = sdkClient( http ) ) {
+      when( client.copyObject( any( CopyObjectRequest.class ) ) ).thenAnswer( invocation -> {
+        CompletableFuture<CopyObjectResponse> result = sdk.copyObject( (CopyObjectRequest) invocation.getArgument( 0 ) );
+        sdkCopy.set( result );
+        return result;
+      } );
+      CopyObjectRequest request = copyRequest().toBuilder()
+        .metadataDirective( MetadataDirective.REPLACE ).taggingDirective( TaggingDirective.REPLACE ).build();
+      Future<?> result = worker.submit( () ->
+        assertThrows( S3Transfer.CancelledException.class, () -> transfer.copy( request ) ) );
+
+      await( http.paused );
+      assertFalse( result.isDone() );
+      stopped.set( true );
+      result.get( WAIT_SECONDS, TimeUnit.SECONDS );
+      await( http.requestCancelled );
+
+      assertTrue( sdkCopy.get().isCancelled() );
+      assertFalse( http.closed.get() );
+      verify( client, never() ).abortMultipartUpload( any( AbortMultipartUploadRequest.class ) );
+    } finally {
+      http.close();
+    }
+  }
+
+  private static S3AsyncClient sdkClient( MultipartHttpClient http ) {
+    return S3AsyncClient.builder()
+      .region( Region.US_EAST_1 )
+      .credentialsProvider( StaticCredentialsProvider.create( AwsBasicCredentials.create( "test", "test" ) ) )
+      .endpointOverride( URI.create( "http://s3.invalid" ) )
+      .forcePathStyle( true )
+      .httpClient( http )
+      .overrideConfiguration( cfg -> cfg.apiCallTimeout( Duration.ofSeconds( 20 ) ) )
+      .multipartEnabled( true )
+      .multipartConfiguration( cfg -> cfg.thresholdInBytes( MultipartHttpClient.PART_SIZE )
+        .minimumPartSizeInBytes( MultipartHttpClient.PART_SIZE ) )
+      .build();
   }
 
   private static CopyObjectRequest copyRequest() {
@@ -489,13 +551,37 @@ class S3TransferTest {
     private final CountDownLatch partsRequested = new CountDownLatch( 2 );
     private final CountDownLatch aborted = new CountDownLatch( 1 );
     private final AtomicBoolean closed = new AtomicBoolean();
+    private final SdkHttpMethod pauseMethod;
+    private final long sourceSize;
+    private final CountDownLatch paused = new CountDownLatch( 1 );
+    private final CountDownLatch requestCancelled = new CountDownLatch( 1 );
+
+    private MultipartHttpClient() {
+      this( null, 2 * PART_SIZE );
+    }
+
+    private MultipartHttpClient( SdkHttpMethod pauseMethod, long sourceSize ) {
+      this.pauseMethod = pauseMethod;
+      this.sourceSize = sourceSize;
+    }
 
     @Override
     public CompletableFuture<Void> execute( AsyncExecuteRequest execution ) {
       SdkHttpRequest request = execution.request();
       requests.add( request );
+      if ( request.method() == pauseMethod ) {
+        CompletableFuture<Void> result = new CompletableFuture<>();
+        pending.add( result );
+        result.whenComplete( ( response, failure ) -> {
+          if ( failure != null ) {
+            requestCancelled.countDown();
+          }
+        } );
+        paused.countDown();
+        return result;
+      }
       if ( request.method() == SdkHttpMethod.HEAD ) {
-        respond( execution, 200, "", 2 * PART_SIZE );
+        respond( execution, 200, "", sourceSize );
       } else if ( request.method() == SdkHttpMethod.POST && request.rawQueryParameters().containsKey( "uploads" ) ) {
         respond( execution, 200, "<InitiateMultipartUploadResult><Bucket>bucket</Bucket><Key>key</Key>"
           + "<UploadId>" + UPLOAD_ID + "</UploadId></InitiateMultipartUploadResult>", -1 );
