@@ -123,15 +123,17 @@ class S3TransferTest {
 
     ArgumentCaptor<CopyObjectRequest> copy = ArgumentCaptor.forClass( CopyObjectRequest.class );
     verify( client ).copyObject( copy.capture() );
-    assertEquals( original.copySource(), copy.getValue().copySource() );
-    assertEquals( original.bucket(), copy.getValue().bucket() );
-    assertEquals( original.key(), copy.getValue().key() );
+    assertEquals( original.sourceBucket(), copy.getValue().sourceBucket() );
+    assertEquals( original.sourceKey(), copy.getValue().sourceKey() );
+    assertEquals( original.destinationBucket(), copy.getValue().destinationBucket() );
+    assertEquals( original.destinationKey(), copy.getValue().destinationKey() );
     assertEquals( List.of( existing, transfer ), copy.getValue().overrideConfiguration().orElseThrow()
       .plugins() );
     assertEquals( List.of( existing ), original.overrideConfiguration().orElseThrow().plugins() );
 
     stopped.set( true );
-    assertThrows( CancellationException.class, () -> transfer.beforeExecution( null, new ExecutionAttributes() ) );
+    ExecutionAttributes attributes = new ExecutionAttributes();
+    assertThrows( CancellationException.class, () -> transfer.beforeExecution( null, attributes ) );
     other.beforeExecution( null, new ExecutionAttributes() );
     other.beforeTransmission( null, new ExecutionAttributes() );
   }
@@ -158,12 +160,14 @@ class S3TransferTest {
       ExecutionInterceptor interceptor = (ExecutionInterceptor) request.overrideConfiguration().orElseThrow()
         .plugins().get( 0 );
       // Like the async SDK, expose a rejected request as a failed future, before await starts.
+      ExecutionAttributes attributes = new ExecutionAttributes();
       CancellationException rejection = assertThrows( CancellationException.class,
-        () -> interceptor.beforeExecution( null, new ExecutionAttributes() ) );
+        () -> interceptor.beforeExecution( null, attributes ) );
       return CompletableFuture.failedFuture( rejection );
     } );
 
-    assertThrows( S3Transfer.CancelledException.class, () -> transfer.copy( copyRequest() ) );
+    CopyObjectRequest request = copyRequest();
+    assertThrows( S3Transfer.CancelledException.class, () -> transfer.copy( request ) );
     verify( client, never() ).abortMultipartUpload( any( AbortMultipartUploadRequest.class ) );
   }
 
@@ -185,8 +189,9 @@ class S3TransferTest {
       requested.countDown();
       return pending;
     } );
+    CopyObjectRequest request = copyRequest();
     Future<S3Transfer.CancelledException> result = worker.submit( () ->
-      assertThrows( S3Transfer.CancelledException.class, () -> transfer.copy( copyRequest() ) ) );
+      assertThrows( S3Transfer.CancelledException.class, () -> transfer.copy( request ) ) );
 
     await( requested );
     assertFalse( result.isDone() );
@@ -208,18 +213,21 @@ class S3TransferTest {
     };
 
     assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( future ) );
-    assertThrows( CancellationException.class, () -> transfer.beforeTransmission( null, new ExecutionAttributes() ) );
+    ExecutionAttributes attributes = new ExecutionAttributes();
+    assertThrows( CancellationException.class, () -> transfer.beforeTransmission( null, attributes ) );
   }
 
   @Test
   void lateMultipartCreationAfterReturningStoppedAbortsExactlyOnceWithTheExactId() {
     stopped.set( true );
-    assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( new CompletableFuture<>() ) );
+    CompletableFuture<Object> pending = new CompletableFuture<>();
+    assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( pending ) );
 
     rememberMultipartUpload();
     rememberMultipartUpload();
-    assertThrows( CancellationException.class, () -> transfer.beforeExecution( null, new ExecutionAttributes() ) );
-    assertThrows( CancellationException.class, () -> transfer.beforeTransmission( null, new ExecutionAttributes() ) );
+    ExecutionAttributes attributes = new ExecutionAttributes();
+    assertThrows( CancellationException.class, () -> transfer.beforeExecution( null, attributes ) );
+    assertThrows( CancellationException.class, () -> transfer.beforeTransmission( null, attributes ) );
 
     assertSingleAbortWithoutCancellationInterceptor();
   }
@@ -231,7 +239,8 @@ class S3TransferTest {
     rememberMultipartUpload();
 
     assertSingleAbortWithoutCancellationInterceptor();
-    assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( new CompletableFuture<>() ) );
+    CompletableFuture<Object> pending = new CompletableFuture<>();
+    assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( pending ) );
     assertSingleAbortWithoutCancellationInterceptor();
   }
 
@@ -259,28 +268,31 @@ class S3TransferTest {
 
   @Test
   void beforeExecutionRejectsAfterStopEvenIfTheStopSupplierIsLaterReset() {
+    ExecutionAttributes attributes = new ExecutionAttributes();
     stopped.set( true );
-    assertThrows( CancellationException.class, () -> transfer.beforeExecution( null, new ExecutionAttributes() ) );
+    assertThrows( CancellationException.class, () -> transfer.beforeExecution( null, attributes ) );
     stopped.set( false );
-    assertThrows( CancellationException.class, () -> transfer.beforeExecution( null, new ExecutionAttributes() ) );
+    assertThrows( CancellationException.class, () -> transfer.beforeExecution( null, attributes ) );
   }
 
   @Test
   void beforeTransmissionRejectsAfterStopEvenIfTheStopSupplierIsLaterReset() {
+    ExecutionAttributes attributes = new ExecutionAttributes();
     stopped.set( true );
-    assertThrows( CancellationException.class, () -> transfer.beforeTransmission( null, new ExecutionAttributes() ) );
+    assertThrows( CancellationException.class, () -> transfer.beforeTransmission( null, attributes ) );
     stopped.set( false );
-    assertThrows( CancellationException.class, () -> transfer.beforeTransmission( null, new ExecutionAttributes() ) );
+    assertThrows( CancellationException.class, () -> transfer.beforeTransmission( null, attributes ) );
   }
 
   @Test
   void interruptionAbortsAndPreservesTheCallingThreadsInterruptFlag() throws Exception {
     rememberMultipartUpload();
+    CompletableFuture<Object> pending = new CompletableFuture<>();
     Future<?> result = worker.submit( () -> {
       Thread.currentThread().interrupt();
       try {
         S3Transfer.CancelledException failure = assertThrows( S3Transfer.CancelledException.class,
-          () -> transfer.await( new CompletableFuture<>() ) );
+          () -> transfer.await( pending ) );
         assertInstanceOf( InterruptedException.class, failure.getCause() );
         assertTrue( Thread.currentThread().isInterrupted() );
       } finally {
@@ -296,9 +308,10 @@ class S3TransferTest {
   @Test
   void nonCancellationFailurePropagatesAsCompletionExceptionWithTheOriginalCause() {
     IllegalStateException cause = new IllegalStateException( "copy failed" );
+    CompletableFuture<Object> failed = CompletableFuture.failedFuture( cause );
 
     CompletionException failure = assertThrows( CompletionException.class,
-      () -> transfer.await( CompletableFuture.failedFuture( cause ) ) );
+      () -> transfer.await( failed ) );
 
     assertSame( cause, failure.getCause() );
     verify( client, never() ).abortMultipartUpload( any( AbortMultipartUploadRequest.class ) );
@@ -322,8 +335,10 @@ class S3TransferTest {
       .thenReturn( CompletableFuture.failedFuture( new IllegalStateException( "abort failed" ) ) );
     stopped.set( true );
 
-    assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( new CompletableFuture<>() ) );
-    assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( new CompletableFuture<>() ) );
+    CompletableFuture<Object> first = new CompletableFuture<>();
+    CompletableFuture<Object> second = new CompletableFuture<>();
+    assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( first ) );
+    assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( second ) );
 
     assertSingleAbortWithoutCancellationInterceptor();
   }
@@ -335,8 +350,10 @@ class S3TransferTest {
       .thenThrow( new IllegalStateException( "abort submission failed" ) );
     stopped.set( true );
 
-    assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( new CompletableFuture<>() ) );
-    assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( new CompletableFuture<>() ) );
+    CompletableFuture<Object> first = new CompletableFuture<>();
+    CompletableFuture<Object> second = new CompletableFuture<>();
+    assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( first ) );
+    assertThrows( S3Transfer.CancelledException.class, () -> transfer.await( second ) );
 
     assertSingleAbortWithoutCancellationInterceptor();
   }
@@ -435,7 +452,7 @@ class S3TransferTest {
 
   private static CopyObjectRequest copyRequest() {
     return CopyObjectRequest.builder().sourceBucket( "source" ).sourceKey( "original" )
-      .bucket( "bucket" ).key( "key" ).build();
+      .destinationBucket( "bucket" ).destinationKey( "key" ).build();
   }
 
   private void rememberMultipartUpload() {
