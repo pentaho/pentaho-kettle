@@ -89,7 +89,8 @@ public class S3FileSystem extends AbstractFileSystem {
     this.s3KettleProperty = new S3KettleProperty();
     this.legacyS3UrisEnabled = S3LegacyUriSupport.isEnabled( rootName );
     this.legacyUris = legacyS3UrisEnabled ? Optional.of( new S3LegacyUriSupport( this ) ) : Optional.empty();
-    this.clientManager = new S3ClientManager( new S3ClientFactory( behavior, getBowl() ), behavior,
+    this.clientManager = new S3ClientManager(
+      new S3ClientFactory( behavior, getBowl(), this::configuredPartSize ), behavior,
       getFileSystemOptions(), getRootURI(), connectionManager, this::clearFilesCache );
   }
 
@@ -146,6 +147,11 @@ public class S3FileSystem extends AbstractFileSystem {
 
   public long getPartSize() {
     return parsePartSize( s3KettleProperty.getPartSize() );
+  }
+
+  private Optional<Long> configuredPartSize() {
+    String configured = s3KettleProperty.getPartSize();
+    return StringUtils.isBlank( configured ) ? Optional.empty() : Optional.of( parsePartSize( configured ) );
   }
 
   protected long parsePartSize( String partSizeString ) {

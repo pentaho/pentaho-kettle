@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Paths;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import javax.net.ssl.SSLContext;
 
@@ -64,9 +65,16 @@ public class S3ClientFactory {
   /** Resolves the trust and key stores, which are themselves VFS paths. */
   private final Bowl bowl;
 
+  private final Supplier<Optional<Long>> partSize;
+
   public S3ClientFactory( Behavior behavior, Bowl bowl ) {
+    this( behavior, bowl, Optional::empty );
+  }
+
+  public S3ClientFactory( Behavior behavior, Bowl bowl, Supplier<Optional<Long>> partSize ) {
     this.behavior = behavior;
     this.bowl = bowl;
+    this.partSize = partSize;
   }
 
   /**
@@ -154,8 +162,10 @@ public class S3ClientFactory {
    * Multipart lets uploads of unknown length be streamed, which is the reason the asynchronous
    * client exists; the synchronous one has no equivalent.
    */
-  private static S3AsyncClientBuilder asyncBuilder() {
-    return S3AsyncClient.builder().multipartEnabled( true );
+  private S3AsyncClientBuilder asyncBuilder() {
+    S3AsyncClientBuilder builder = S3AsyncClient.builder().multipartEnabled( true );
+    partSize.get().ifPresent( size -> builder.multipartConfiguration( cfg -> cfg.minimumPartSizeInBytes( size ) ) );
+    return builder;
   }
 
   private static boolean hasEndpoint( S3Options options ) {
@@ -208,9 +218,8 @@ public class S3ClientFactory {
   }
 
   /** v1 defaulted a scheme-less endpoint to https; endpointOverride rejects one outright. */
-  private static URI toEndpointUri( String endpoint ) {
-    URI uri = URI.create( endpoint );
-    return uri.getScheme() == null ? URI.create( "https://" + endpoint ) : uri;
+  static URI toEndpointUri( String endpoint ) {
+    return endpoint.contains( "://" ) ? URI.create( endpoint ) : URI.create( "https://" + endpoint );
   }
 
   public static Optional<AwsCredentialsProvider> createCredentialsProvider( S3Options options ) {

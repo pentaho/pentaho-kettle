@@ -82,6 +82,9 @@ public class S3TypeFetcher {
    * @throws S3Exception (unchecked) unexpected S3 errors
    **/
   public Result fetchType( String bucket, String key ) throws FileSystemException {
+    if ( bucket.isEmpty() && key.isEmpty() ) {
+      return noMeta( FileType.FOLDER );
+    }
     if ( key.isEmpty() ) {
       try {
         client.get().headBucket( HeadBucketRequest.builder().bucket( bucket ).build() );
