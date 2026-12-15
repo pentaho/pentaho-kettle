@@ -14,6 +14,8 @@
 package org.pentaho.di.trans.steps.xbaseinput;
 
 import java.nio.charset.Charset;
+import java.nio.charset.IllegalCharsetNameException;
+import java.nio.charset.UnsupportedCharsetException;
 import java.util.List;
 import java.util.Map;
 
@@ -300,7 +302,11 @@ public class XBaseInputMeta extends BaseStepMeta implements StepMetaInterface {
 
   private void open( XBase xbi ) throws KettleException {
     if ( !Utils.isEmpty( charactersetName ) ) {
-      xbi.open( Charset.forName( charactersetName ) );
+      try {
+        xbi.open( Charset.forName( charactersetName ) );
+      } catch ( IllegalCharsetNameException | UnsupportedCharsetException e ) {
+        throw new KettleException( "Invalid character set name: " + charactersetName, e );
+      }
     } else {
       xbi.open();
     }

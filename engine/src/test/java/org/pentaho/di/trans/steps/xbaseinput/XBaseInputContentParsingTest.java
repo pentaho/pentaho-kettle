@@ -242,7 +242,70 @@ public class XBaseInputContentParsingTest extends BaseXBaseParsingTest {
       assertEquals( "CAFÉ", data.outputRowMeta.getValueMeta( 0 ).getName() );
       check( new Object[][] { { "OLÁ", 1L } } );
     } finally {
+      if ( step != null ) {
+        step.dispose( meta, data );
+      }
       Files.deleteIfExists( tempFile );
+    }
+  }
+
+  @Test
+  public void testCheckReportsInvalidCharsetAsError() throws Exception {
+    meta.setDbfFileName( getFile( "test.dbf" ).getName().getPath() );
+    meta.setCharactersetName( "NOT_A_VALID_CHARSET" );
+
+    List<CheckResultInterface> remarks = new ArrayList<>();
+    meta.check( remarks, transMeta, stepMeta, null, new String[0], new String[0], null, transMeta, null, null );
+    assertTrue( remarks.stream().anyMatch( r -> r.getType() == CheckResultInterface.TYPE_RESULT_ERROR ) );
+  }
+
+  @Test
+  public void testLeadingAndMiddleIgnoredFieldsStayAligned() throws Exception {
+    var leadingIgnored = new DBFField();
+    leadingIgnored.setName( "IGN1" );
+    leadingIgnored.setType( DBFDataType.CHARACTER );
+    leadingIgnored.setLength( 10 );
+
+    var firstKept = new DBFField();
+    firstKept.setName( "NAME" );
+    firstKept.setType( DBFDataType.CHARACTER );
+    firstKept.setLength( 10 );
+
+    var middleIgnored = new DBFField();
+    middleIgnored.setName( "IGN2" );
+    middleIgnored.setType( DBFDataType.CHARACTER );
+    middleIgnored.setLength( 10 );
+
+    var secondKept = new DBFField();
+    secondKept.setName( "NUM" );
+    secondKept.setType( DBFDataType.NUMERIC );
+    secondKept.setLength( 10 );
+    secondKept.setDecimalCount( 2 );
+
+    var out = new ByteArrayOutputStream();
+    try ( var writer = new DBFWriter( out ) ) {
+      writer.setFields( new DBFField[] { leadingIgnored, firstKept, middleIgnored, secondKept } );
+      writer.addRecord( new Object[] { "", "alpha", "", 12.5 } );
+    }
+
+    byte[] dbfBytes = out.toByteArray();
+    // Flip field 0 and field 2 descriptors from 'C' to 'P' (PICTURE, ignored by XBase)
+    dbfBytes[32 + 11] = 'P';
+    dbfBytes[32 + 2 * 32 + 11] = 'P';
+
+    var xbase = new XBase( log, new ByteArrayInputStream( dbfBytes ) );
+    try {
+      xbase.open();
+      RowMetaInterface fields = xbase.getFields();
+      assertEquals( 2, fields.size() );
+      assertEquals( "NAME", fields.getValueMeta( 0 ).getName() );
+      assertEquals( "NUM", fields.getValueMeta( 1 ).getName() );
+
+      Object[] row = xbase.getRow( new Object[fields.size()] );
+      assertArrayEquals( new Object[] { "alpha", 12.5 }, row );
+      assertNull( xbase.getRow( new Object[fields.size()] ) );
+    } finally {
+      xbase.close();
     }
   }
 

@@ -157,14 +157,15 @@ public class XBase {
         return null;
       }
 
+      int outIdx = 0;
       for ( int i = 0; i < reader.getFieldCount(); i++ ) {
         switch ( datatype[i] ) {
-          case CHARACTER -> r[i] = Const.rtrim( (String) rowobj[i] );
+          case CHARACTER -> r[outIdx++] = Const.rtrim( (String) rowobj[i] );
           case LONG, NUMERIC, FLOATING_POINT, DOUBLE ->
             // javadbf returns BigDecimal for these; we keep converting to Double (ValueMetaNumber)
             // rather than switching to ValueMetaBigNumber for backward compatibility.
-            r[i] = rowobj[i] != null ? ( (Number) rowobj[i] ).doubleValue() : null;
-          case MEMO, LOGICAL, DATE, TIMESTAMP, TIMESTAMP_DBASE7 -> r[i] = rowobj[i];
+            r[outIdx++] = rowobj[i] != null ? ( (Number) rowobj[i] ).doubleValue() : null;
+          case MEMO, LOGICAL, DATE, TIMESTAMP, TIMESTAMP_DBASE7 -> r[outIdx++] = rowobj[i];
           default -> {
           }
         }
