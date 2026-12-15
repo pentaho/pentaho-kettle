@@ -22,7 +22,6 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import org.apache.commons.lang3.StringUtils;
@@ -37,6 +36,7 @@ import org.pentaho.di.connections.ConnectionManager;
 import org.pentaho.di.core.bowl.Bowl;
 import org.pentaho.di.core.bowl.DefaultBowl;
 import org.pentaho.di.core.util.StorageUnitConverter;
+import org.pentaho.di.core.vfs.CancelMonitor;
 import org.pentaho.di.core.vfs.configuration.KettleGenericFileSystemConfigBuilder;
 import org.pentaho.di.i18n.BaseMessages;
 import org.pentaho.s3.vfs.client.Behavior;
@@ -257,7 +257,7 @@ public class S3FileSystem extends AbstractFileSystem {
     copy( src, dest, null );
   }
 
-  public void copy( S3FileObject src, S3FileObject dest, BooleanSupplier cancellation ) throws FileSystemException {
+  public void copy( S3FileObject src, S3FileObject dest, CancelMonitor cancellation ) throws FileSystemException {
     S3Transfer transfer = cancellation == null ? null : new S3Transfer( getS3AsyncClient(), cancellation );
     try {
       if ( legacyS3UrisEnabled && src.isLegacyS3UrisEnabled() && dest.isLegacyS3UrisEnabled() ) {
@@ -288,21 +288,22 @@ public class S3FileSystem extends AbstractFileSystem {
    */
   static class S3Transfer implements ExecutionInterceptor, SdkPlugin {
     private final S3AsyncClient client;
-    private final BooleanSupplier cancellation;
+    private final CancelMonitor cancellation;
     private volatile boolean cancelled;
     private boolean completed;
     private AbortMultipartUploadRequest abortRequest;
     private boolean abortRequested;
 
-    S3Transfer( S3AsyncClient client, BooleanSupplier cancellation ) {
+    S3Transfer( S3AsyncClient client, CancelMonitor cancellation ) {
       this.client = client;
       this.cancellation = cancellation;
     }
 
     CopyObjectResponse copy( CopyObjectRequest request ) throws FileSystemException {
       AwsRequestOverrideConfiguration.Builder configuration = request.overrideConfiguration()
-        .orElseGet( () -> AwsRequestOverrideConfiguration.builder().build() ).toBuilder();
+        .map( AwsRequestOverrideConfiguration::toBuilder ).orElseGet( AwsRequestOverrideConfiguration::builder );
       AwsRequestOverrideConfiguration overrides = configuration.addPlugin( this ).build();
+      // The Consumer overload starts empty and would discard the request's existing overrides.
       CopyObjectRequest copyRequest = request.toBuilder().overrideConfiguration( overrides ).build();
       return await( client.copyObject( copyRequest ) );
     }
@@ -329,7 +330,7 @@ public class S3FileSystem extends AbstractFileSystem {
         abortRequest = AbortMultipartUploadRequest.builder()
           .bucket( request.bucket() ).key( request.key() ).uploadId( response.uploadId() ).build();
         // Stop may precede the initiation response; retain and abort that late upload ID too.
-        if ( cancelled || cancellation.getAsBoolean() ) {
+        if ( cancelled || cancellation.isCanceled() ) {
           cancel();
         }
       } else if ( context.response() instanceof CompleteMultipartUploadResponse
@@ -339,7 +340,7 @@ public class S3FileSystem extends AbstractFileSystem {
     }
 
     private synchronized void checkCancelled() {
-      if ( cancelled || ( !completed && cancellation.getAsBoolean() ) ) {
+      if ( cancelled || ( !completed && cancellation.isCanceled() ) ) {
         cancel();
         throw new CancellationException( "S3 transfer stopped" );
       }
@@ -373,12 +374,14 @@ public class S3FileSystem extends AbstractFileSystem {
           // Observe Stop instead of blocking indefinitely in join().
         } catch ( InterruptedException | CancellationException e ) {
           cancel();
+          // Also cancel SDK stages that support propagation; multipart children still need the interceptor.
+          future.cancel( true );
           if ( e instanceof InterruptedException ) {
             Thread.currentThread().interrupt();
           }
           throw new CancelledException( e );
         } catch ( ExecutionException e ) {
-          if ( cancelled || cancellation.getAsBoolean() ) {
+          if ( cancelled || cancellation.isCanceled() ) {
             cancel();
             throw new CancelledException( e );
           }
