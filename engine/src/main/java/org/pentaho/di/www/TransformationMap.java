@@ -94,7 +94,8 @@ public class TransformationMap {
    * @return the transformation with the specified entry
    */
   public Trans getTransformation( CarteObjectEntry entry ) {
-    return transMap.get( entry ).getTrans();
+    TransData transData = transMap.get( entry );
+    return transData != null ? transData.getTrans() : null;
   }
 
   /**
@@ -117,7 +118,8 @@ public class TransformationMap {
    * @return the transformation configuration with the specified entry
    */
   public TransConfiguration getConfiguration( CarteObjectEntry entry ) {
-    return transMap.get( entry ).getConfiguration();
+    TransData transData = transMap.get( entry );
+    return transData != null ? transData.getConfiguration() : null;
   }
 
   /**

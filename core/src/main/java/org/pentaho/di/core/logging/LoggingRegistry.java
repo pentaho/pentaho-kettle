@@ -26,12 +26,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
-import java.util.Timer;
-import java.util.TimerTask;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * This class keeps track of all LoggingObjects that implement the LoggingObjectInterface which register with the
@@ -67,8 +67,8 @@ public class LoggingRegistry {
   private int maxSize;
   private static final int DEFAULT_MAX_SIZE = 10000;
 
-  /** Timer object that executes Purge method based on purgeTimeout. **/
-  private Timer purgeTimer;
+  /** Scheduled executor that executes Purge method based on purgeTimeout. **/
+  private ScheduledExecutorService purgeExecutor;
   private int purgeTimeout;
   private static final int DEFAULT_PURGE_TIMER = 60000;
 
@@ -339,13 +339,109 @@ public class LoggingRegistry {
   }
 
   /**
-   * Cleans up internal map of children that do not have parent in the main registry map.
+   * Cleans up internal map of children that do not have parent in the main registry map,
+   * and prunes purged child IDs from surviving parents' lists while preserving any ancestry
+   * still needed by events in {@link LoggingBuffer}.
    */
   public void removeOrphans() {
-    // Remove all orphaned children
+    // Remove orphaned parents and purged child references once no buffered events depend on them
     synchronized ( this.syncObject ) {
-      this.childrenMap.keySet().retainAll( this.map.keySet() );
+      Set<String> retainedIds = collectRetainedChannelIds();
+      this.childrenMap.keySet().retainAll( retainedIds );
+      this.childrenMap.values().removeIf( children -> {
+        children.removeIf( childId -> !retainedIds.contains( childId ) );
+        return children.isEmpty();
+      } );
     }
+  }
+
+  /**
+   * Collects channel IDs that must remain in {@code childrenMap} because they are in {@code map} or
+   * are ancestors of events currently present in {@link LoggingBuffer}.
+   * Must be called while holding {@code this.syncObject}.
+   */
+  private Set<String> collectRetainedChannelIds() {
+    Set<String> retained = new HashSet<>( this.map.keySet() );
+    Set<String> bufferedChannelIds = getBufferedChannelIds();
+    if ( bufferedChannelIds.isEmpty() ) {
+      return retained;
+    }
+
+    retained.addAll( bufferedChannelIds );
+    boolean added;
+    do {
+      added = false;
+      for ( Map.Entry<String, List<String>> entry : this.childrenMap.entrySet() ) {
+        if ( !retained.contains( entry.getKey() ) && containsAny( entry.getValue(), retained ) ) {
+          retained.add( entry.getKey() );
+          added = true;
+        }
+      }
+    } while ( added );
+    return retained;
+  }
+
+  private static boolean containsAny( List<String> children, Set<String> retained ) {
+    for ( String childId : children ) {
+      if ( retained.contains( childId ) ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private Set<String> getBufferedChannelIds() {
+    try {
+      if ( KettleLogStore.isInitialized() && KettleLogStore.getAppender() != null ) {
+        return KettleLogStore.getAppender().getBufferedChannelIds();
+      }
+    } catch ( Exception ignored ) {
+      // Ignore if LogStore is not ready
+    }
+    return Collections.emptySet();
+  }
+
+  /**
+   * Restores missing parent-child links in {@code childrenMap} for a channel that was purged from
+   * {@code map} while its {@link LogChannel} remained alive and later emitted a new log event.
+   * Package-private for same-package invocation by {@link LogChannel}.
+   *
+   * @param childChannelId     the channel emitting the event
+   * @param ancestorChannelIds ordered ancestor IDs from immediate parent up to root
+   */
+  void ensureAncestry( String childChannelId, List<String> ancestorChannelIds ) {
+    if ( this.map.containsKey( childChannelId ) ) {
+      return;
+    }
+    synchronized ( this.syncObject ) {
+      int highestLiveIndex = findHighestLiveAncestorIndex( ancestorChannelIds );
+      if ( highestLiveIndex < 0 ) {
+        return;
+      }
+      String currentChild = childChannelId;
+      for ( int i = 0; i <= highestLiveIndex; i++ ) {
+        String parentId = ancestorChannelIds.get( i );
+        List<String> parentChildren = this.childrenMap.computeIfAbsent( parentId, k -> new ArrayList<>() );
+        if ( !parentChildren.contains( currentChild ) ) {
+          parentChildren.add( currentChild );
+        }
+        currentChild = parentId;
+      }
+    }
+  }
+
+  /**
+   * Finds the highest index in {@code ancestorChannelIds} still tracked in {@code map} or {@code childrenMap}.
+   * Must be called while holding {@code this.syncObject}.
+   */
+  private int findHighestLiveAncestorIndex( List<String> ancestorChannelIds ) {
+    for ( int i = ancestorChannelIds.size() - 1; i >= 0; i-- ) {
+      String ancestorId = ancestorChannelIds.get( i );
+      if ( this.map.containsKey( ancestorId ) || this.childrenMap.containsKey( ancestorId ) ) {
+        return i;
+      }
+    }
+    return -1;
   }
 
   /**
@@ -462,10 +558,9 @@ public class LoggingRegistry {
       purgeTimerCount = 0;
       purgedObjectCount = 0;
 
-      if ( purgeTimer != null ) {
-        purgeTimer.cancel();
-        purgeTimer.purge();
-        purgeTimer = new Timer( "LoggingRegistryPurgeTimer", true );
+      if ( purgeExecutor != null ) {
+        purgeExecutor.shutdownNow();
+        purgeExecutor = null;
         installPurgeTimer();
       }
     }
@@ -487,11 +582,12 @@ public class LoggingRegistry {
 
         // Let's start by cleaning the Registry's PurgeQueue by removing already purged objects
         // If this is not done, these objects will not be able to be garbage collected!
-        registerPurgeQueue.removeIf( it -> !map.containsKey( it.getLogChannelId() ) );
+        registerPurgeQueue.removeIf( it -> it == null || it.getLogChannelId() == null || !map.containsKey( it.getLogChannelId() ) );
 
         // The goal is to drop the size to 90% of the maximum configured or, if higher, 110% of the currently
         // "active" channels (the extra 10% is to not completely eradicate all other objects)
-        int cutCount = (int) ( map.size() - Math.max( 0.9 * maxSize, 1.1 * channelsNotToRemove.size() ) );
+        long targetSize = Math.max( Math.round( 0.9 * maxSize ), Math.round( 1.1 * channelsNotToRemove.size() ) );
+        int cutCount = (int) ( map.size() - targetSize );
 
         if ( cutCount <= 0 ) {
           // No point to attempt purge channels as there are more "active" channels that can be safely removed.
@@ -503,17 +599,13 @@ public class LoggingRegistry {
           int limitCounter = 0; // prevent locking loops
           int cutCounter = 0;
 
-          // Avoid attempting to remove channels that can not be removed.
-          cutCount -= channelsNotToRemove.size();
-
           // Attempt to purge LogChannels based on CutCount. Limit Size prevents looping longer than the size of the queue.
-          do {
+          while ( !registerPurgeQueue.isEmpty() && cutCounter < cutCount && limitCounter < limitSize ) {
             if ( purgeObject( channelsNotToRemove ) ) {
               cutCounter++;
             }
             limitCounter++;
-
-          } while ( !registerPurgeQueue.isEmpty() && cutCounter < cutCount && limitCounter < limitSize );
+          }
 
           logDebug( String.format( "LoggingRegistry Stats:%n   MapSize= %d | PurgeQueueSize= %d | CutCounter= %d | limitCounter= %d",
             map.size(), registerPurgeQueue.size(), cutCounter, limitCounter ) );
@@ -539,7 +631,7 @@ public class LoggingRegistry {
     // Remove an item from the Queue and attempt to remove it.
     LoggingObjectInterface obj = registerPurgeQueue.poll();
 
-    if ( obj != null && !obj.getLogChannelId().isEmpty()  ) {
+    if ( obj != null && obj.getLogChannelId() != null && !obj.getLogChannelId().isEmpty() ) {
 
       String objId = obj.getLogChannelId();
 
@@ -578,11 +670,19 @@ public class LoggingRegistry {
    * @param msg string to log.
    */
   private void logError( String msg ) {
+    logError( msg, null );
+  }
+
+  private void logError( String msg, Throwable t ) {
     try {
       if ( KettleLogStore.isInitialized() ) {
-        LogChannel.GENERAL.logError( msg );
+        if ( t != null ) {
+          LogChannel.GENERAL.logError( msg, t );
+        } else {
+          LogChannel.GENERAL.logError( msg );
+        }
       }
-    } catch ( RuntimeException ignored ) {
+    } catch ( Exception ignored ) {
       // Ignore this can occur if LogStore is not ready.
     }
   }
@@ -604,28 +704,31 @@ public class LoggingRegistry {
   /**
    * Setups and schedules the PurgeTimer task.
    */
-  private void  installPurgeTimer( ) {
-
-    if ( purgeTimer == null ) {
-      purgeTimer = new Timer( "LoggingRegistryPurgeTimer", true );
+  private void installPurgeTimer() {
+    if ( purgeExecutor != null ) {
+      purgeExecutor.shutdownNow();
     }
 
-    final AtomicBoolean busy = new AtomicBoolean( false );
+    long delayMs = purgeTimeout > 0 ? purgeTimeout : DEFAULT_PURGE_TIMER;
+    purgeExecutor = Executors.newSingleThreadScheduledExecutor( r -> {
+      Thread thread = new Thread( r, "LoggingRegistryPurgeTimer" );
+      thread.setDaemon( true );
+      thread.setUncaughtExceptionHandler( ( t, e ) ->
+        logError( "Uncaught error in " + t.getName() + " thread", e ) );
+      return thread;
+    } );
 
-    TimerTask timerTask = new TimerTask() {
-      public void run() {
-        if ( busy.compareAndSet( false, true ) ) {
-          try {
-            purgeRegistry();
-            purgeTimerCount++;
+    Runnable purgeTask = this::runPurgeCycle;
+    purgeExecutor.scheduleWithFixedDelay( purgeTask, delayMs, delayMs, TimeUnit.MILLISECONDS );
+  }
 
-          } finally {
-            busy.set( false );
-          }
-        }
-      }
-    };
-    purgeTimer.schedule( timerTask, purgeTimeout, purgeTimeout );
+  private void runPurgeCycle() {
+    try {
+      purgeRegistry();
+      purgeTimerCount++;
+    } catch ( Exception e ) {
+      logError( "Unexpected error during LoggingRegistry purge cycle", e );
+    }
   }
 
 
@@ -706,8 +809,18 @@ public class LoggingRegistry {
    * @return object hashcode.
    */
   @VisibleForTesting
-  int getTimerHashCode( ) {
-    return purgeTimer.hashCode();
+  int getTimerHashCode() {
+    return purgeExecutor != null ? purgeExecutor.hashCode() : 0;
+  }
+
+  @VisibleForTesting
+  int getPurgeTimerCount() {
+    return purgeTimerCount;
+  }
+
+  @VisibleForTesting
+  void enqueueForPurge( LoggingObjectInterface obj ) {
+    registerPurgeQueue.add( obj );
   }
 
   @VisibleForTesting
