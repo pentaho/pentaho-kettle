@@ -42,6 +42,7 @@ import java.util.HashSet;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 
@@ -219,10 +220,8 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     this.databaseMeta = databaseMeta;
     shareVariablesWith( databaseMeta );
 
-    // In this case we don't have the parent object, so we don't know which
-    // object makes the connection.
-    // We also don't know what log level to attach to it, so we have to stick to
-    // the default
+    // In this case we don't have the parent object, so we don't know which object makes the connection.
+    // We also don't know what log level to attach to it, so we have to stick to the default
     // As such, this constructor is @deprecated.
     //
     log = new LogChannel( this );
@@ -370,13 +369,10 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     try {
       log.snap( Metrics.METRIC_DATABASE_CONNECT_START, databaseMeta.getName() );
 
-      // Before anything else, let's see if we already have a connection defined
-      // for this group/partition!
-      // The group is called after the thread-name of the transformation or job
-      // that is running
-      // The name of that thread name is expected to be unique (it is in Kettle)
-      // So the deal is that if there is another thread using that, we go for
-      // it.
+      // Before anything else, let's see if we already have a connection defined for this group/partition!
+      // The group is called after the thread-name of the transformation or job that is running.
+      // The name of that thread name is expected to be unique (it is in Kettle).
+      // So the deal is that if there is another thread using that, we go for it.
       //
       if ( !Utils.isEmpty( group ) ) {
         this.connectionGroup = group;
@@ -456,8 +452,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       // See if we need to execute extra SQL statement...
       String sql = environmentSubstitute( databaseMeta.getConnectSQL() );
 
-      // only execute if the SQL is not empty, null and is not just a bunch of
-      // spaces, tabs, CR etc.
+      // only execute if the SQL is not empty, null and is not just a bunch of spaces, tabs, CR etc.
       if ( !Utils.isEmpty( sql ) && !Const.onlySpaces( sql ) ) {
         execStatements( sql );
         if ( log.isDetailed() ) {
@@ -474,8 +469,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     try {
       DataSourceProviderInterface dsp = DataSourceProviderFactory.getDataSourceProviderInterface();
       if ( dsp == null ) {
-        // since DataSourceProviderFactory is initialised with new DatabaseUtil(),
-        // this assignment is correct
+        // since DataSourceProviderFactory is initialised with new DatabaseUtil(), this assignment is correct
         dsp = new DatabaseUtil();
       }
 
@@ -494,8 +488,8 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     try {
       return dsp.getPooledDataSourceFromMeta( databaseMeta, DatasourceType.POOLED );
     } catch ( UnsupportedOperationException e ) {
-      // UnsupportedOperationException is happen at DatabaseUtil doesn't support pooled DS, use legacy routine
-      // NullPointerException is happen when we will try to run the transformation on the remote server but
+      // UnsupportedOperationException happens when DatabaseUtil doesn't support pooled DS, use legacy routine
+      // NullPointerException happens when we try to run the transformation on the remote server but
       // server does not have such databases, so will using legacy routine as well
       if ( databaseMeta.isNeedUpdate() && !ConnectionPoolUtil.hasOldConfig( databaseMeta, partitionId ) ) {
         dsp.invalidateNamedDataSource( ConnectionPoolUtil.getDataSourceName( databaseMeta, partitionId ), DatasourceType.POOLED );
@@ -519,7 +513,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
    * Connect using the correct classname
    *
    * @param classname for example "com.mysql.jdbc.Driver"
-   * @return true if the connect was successful, false if something went wrong.
+   * @return true if connect was successful, false if something went wrong.
    */
   private void connectUsingClass( String classname, String partitionId ) throws KettleDatabaseException {
     // Install and load the jdbc Driver
@@ -655,8 +649,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       pstmtSeq = null;
     }
 
-    // See if there are other steps using this connection in a connection
-    // group.
+    // See if there are other steps using this connection in a connection group.
     // If so, we will hold commit & connection close until then.
     //
     if ( !Utils.isEmpty( connectionGroup ) ) {
@@ -872,6 +865,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
    * @param force
    * @throws KettleDatabaseException
    * @throws SQLException
+   * @deprecated Use {@link #commit(boolean)} instead.
    */
   @Deprecated
   private void commitInternal( boolean force ) throws KettleDatabaseException, SQLException {
@@ -938,7 +932,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
    */
   public void prepareInsert( RowMetaInterface rowMeta, String schemaName, String tableName )
     throws KettleDatabaseException {
-    if ( rowMeta.size() == 0 ) {
+    if ( rowMeta.isEmpty() ) {
       throw new KettleDatabaseException( "No fields in row, can't insert!" );
     }
 
@@ -1520,16 +1514,13 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     return execStatement( sql, null, null );
   }
 
-  public Result execStatement( String rawsql, RowMetaInterface params, Object[] data ) throws KettleDatabaseException {
+  public Result execStatement( String rawSql, RowMetaInterface params, Object[] data ) throws KettleDatabaseException {
     Result result = new Result();
 
-    // Replace existing code with a class that removes comments from the raw
-    // SQL.
-    // The SqlCommentScrubber respects single-quoted strings, so if a
-    // double-dash or a multiline comment appears
-    // in a single-quoted string, it will be treated as a string instead of
-    // comments.
-    String sql = databaseMeta.getDatabaseInterface().createSqlScriptParser().removeComments( rawsql ).trim();
+    // Replace existing code with a class that removes comments from the raw SQL.
+    // The SqlCommentScrubber respects single-quoted strings, so if a double-dash or a multiline comment appears
+    // in a single-quoted string, it will be treated as a string instead of comments.
+    String sql = databaseMeta.getDatabaseInterface().createSqlScriptParser().removeComments( rawSql ).trim();
     try {
       boolean resultSet;
       int count;
@@ -1584,7 +1575,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
    * <p/>
    * We keep the results in Result object from Jobs
    *
-   * @param script The SQL script to be execute
+   * @param script The SQL script to be executed
    * @return A result with counts of the number or records updates, inserted, deleted or read.
    * @throws KettleDatabaseException In case an error occurs
    */
@@ -1601,7 +1592,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
    * <p/>
    * We keep the results in Result object from Jobs
    *
-   * @param script The SQL script to be execute
+   * @param script The SQL script to be executed
    * @param params Parameters Meta
    * @param data   Parameters value
    * @return A result with counts of the number or records updates, inserted, deleted or read.
@@ -1690,9 +1681,9 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
    *
    * @param sql    The SQL to launch with question marks (?) as placeholders for the parameters
    * @param params The parameters or null if no parameters are used.
+   * @param data   The parameter data to open the query with
    * @return A JDBC ResultSet
    * @throws KettleDatabaseException when something goes wrong with the query.
-   * @data the parameter data to open the query with
    */
   public ResultSet openQuery( String sql, RowMetaInterface params, Object[] data ) throws KettleDatabaseException {
     return openQuery( sql, params, data, ResultSet.FETCH_FORWARD );
@@ -1721,17 +1712,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         setValues( params, data ); // set the dates etc!
         log.snap( Metrics.METRIC_DATABASE_SQL_VALUES_STOP, databaseMeta.getName() );
 
-        if ( canWeSetFetchSize( pstmt ) ) {
-          int maxRows = pstmt.getMaxRows();
-          int fs = Math.max( Const.FETCH_SIZE, maxRows );
-          if ( databaseMeta.isMySQLVariant() ) {
-            setMysqlFetchSize( pstmt, fs, maxRows );
-          } else {
-            pstmt.setFetchSize( fs );
-          }
-
-          pstmt.setFetchDirection( fetchMode );
-        }
+        handleFetchSizeAndDirection( pstmt, fetchMode );
 
         if ( rowlimit > 0 && databaseMeta.supportsSetMaxRows() ) {
           pstmt.setMaxRows( rowlimit );
@@ -1744,16 +1725,9 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         log.snap( Metrics.METRIC_DATABASE_CREATE_SQL_START, databaseMeta.getName() );
         selStmt = connection.createStatement();
         log.snap( Metrics.METRIC_DATABASE_CREATE_SQL_STOP, databaseMeta.getName() );
-        if ( canWeSetFetchSize( selStmt ) ) {
-          int fs = Math.max( Const.FETCH_SIZE, selStmt.getMaxRows() );
-          if ( databaseMeta.getDatabaseInterface().isMySQLVariant()
-            && databaseMeta.isStreamingResults() ) {
-            selStmt.setFetchSize( Integer.MIN_VALUE );
-          } else {
-            selStmt.setFetchSize( fs );
-          }
-          selStmt.setFetchDirection( fetchMode );
-        }
+
+        handleFetchSizeAndDirection( selStmt, fetchMode );
+
         if ( rowlimit > 0 && databaseMeta.supportsSetMaxRows() ) {
           selStmt.setMaxRows( rowlimit );
         }
@@ -1778,6 +1752,20 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     return res;
   }
 
+  private void handleFetchSizeAndDirection( Statement statement, int fetchMode ) throws SQLException, KettleDatabaseException {
+    if ( canWeSetFetchSize( statement ) ) {
+      int maxRows = statement.getMaxRows();
+      int fs = Math.max( Const.FETCH_SIZE, maxRows );
+      if ( databaseMeta.isMySQLVariant() ) {
+        setMysqlFetchSize( statement, fs, maxRows );
+      } else {
+        statement.setFetchSize( fs );
+      }
+
+      statement.setFetchDirection( fetchMode );
+    }
+  }
+
   private boolean canWeSetFetchSize( Statement statement ) throws SQLException {
     return databaseMeta.isFetchSizeSupported()
       && ( statement.getMaxRows() > 0
@@ -1797,19 +1785,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       setValues( params, data, ps ); // set the parameters!
       log.snap( Metrics.METRIC_DATABASE_SQL_VALUES_STOP, databaseMeta.getName() );
 
-      if ( canWeSetFetchSize( ps ) ) {
-        int maxRows = ps.getMaxRows();
-        int fs = Math.max( Const.FETCH_SIZE, maxRows );
-        // mysql have some restriction on fetch size assignment
-        if ( databaseMeta.isMySQLVariant() ) {
-          setMysqlFetchSize( ps, fs, maxRows );
-        } else {
-          // other databases seems not.
-          ps.setFetchSize( fs );
-        }
-
-        ps.setFetchDirection( ResultSet.FETCH_FORWARD );
-      }
+      handleFetchSizeAndDirection( ps, ResultSet.FETCH_FORWARD );
 
       if ( rowlimit > 0 && databaseMeta.supportsSetMaxRows() ) {
         ps.setMaxRows( rowlimit );
@@ -1819,10 +1795,8 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       res = ps.executeQuery();
       log.snap( Metrics.METRIC_DATABASE_EXECUTE_SQL_STOP, databaseMeta.getName() );
 
-      // MySQL Hack only. It seems too much for the cursor type of operation on
-      // MySQL, to have another cursor opened
-      // to get the length of a String field. So, on MySQL, we ignore the length
-      // of Strings in result rows.
+      // MySQL Hack only. It seems too much for the cursor type of operation on MySQL, to have another cursor opened
+      // to get the length of a String field. So, on MySQL, we ignore the length of Strings in result rows.
       //
       log.snap( Metrics.METRIC_DATABASE_GET_ROW_META_START, databaseMeta.getName() );
       rowMeta = getRowInfo( res.getMetaData(), databaseMeta.isMySQLVariant(), false );
@@ -1836,9 +1810,13 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     return res;
   }
 
-  void setMysqlFetchSize( PreparedStatement ps, int fs, int getMaxRows ) throws SQLException, KettleDatabaseException {
+  void setMysqlFetchSize( Statement ps, int fs, int getMaxRows ) throws SQLException, KettleDatabaseException {
     if ( databaseMeta.isStreamingResults() && getDatabaseMetaData().getDriverMajorVersion() == 3 ) {
-      ps.setFetchSize( Integer.MIN_VALUE );
+      if( !( databaseMeta.getDatabaseInterface() instanceof MariaDBDatabaseMeta ) ) {
+        ps.setFetchSize( Integer.MIN_VALUE );
+      } else {
+        ps.setFetchSize( 1 );
+      }
     } else if ( fs <= getMaxRows ) {
       // PDI-11373 do not set fetch size more than max rows can returns
       ps.setFetchSize( fs );
@@ -1856,10 +1834,10 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
    * to use {@link #getTableFieldsMeta(String, String)}. This other method will not use a SQL query and will populate
    * whatever information it can using @link {@link DatabaseMetaData#getColumns(String, String, String, String)}.
    *
-   * @param tablename This is the properly quoted, and schema prefixed table name.
+   * @param tableName This is the properly quoted, and schema prefixed table name.
    */
-  public RowMetaInterface getTableFields( String tablename ) throws KettleDatabaseException {
-    return getQueryFields( databaseMeta.getSQLQueryFields( tablename ), false );
+  public RowMetaInterface getTableFields( String tableName ) throws KettleDatabaseException {
+    return getQueryFields( databaseMeta.getSQLQueryFields( tableName ), false );
   }
 
   public RowMetaInterface getQueryFields( String sql, boolean param ) throws KettleDatabaseException {
@@ -1869,19 +1847,19 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
   /**
    * See if the table specified exists by reading
    *
-   * @param tablename The name of the table to check.<br> This is supposed to be the properly quoted name of the table
+   * @param tableName The name of the table to check.<br> This is supposed to be the properly quoted name of the table
    *                  or the complete schema-table name combination.
    * @return true if the table exists, false if it doesn't.
    * @deprecated Deprecated in favor of {@link #checkTableExists(String, String)}
    */
   @Deprecated
-  public boolean checkTableExists( String tablename ) throws KettleDatabaseException {
+  public boolean checkTableExists( String tableName ) throws KettleDatabaseException {
     try {
       if ( log.isDebug() ) {
-        log.logDebug( "Checking if table [" + tablename + "] exists!" );
+        log.logDebug( "Checking if table [" + tableName + "] exists!" );
       }
       // Just try to read from the table.
-      String sql = databaseMeta.getSQLTableExists( tablename );
+      String sql = databaseMeta.getSQLTableExists( tableName );
       try {
         getOneRow( sql );
         return true;
@@ -1890,7 +1868,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       }
     } catch ( Exception e ) {
       throw new KettleDatabaseException(
-        "Unable to check if table [" + tablename + "] exists on connection [" + databaseMeta.getName() + "]", e );
+        "Unable to check if table [" + tableName + "] exists on connection [" + databaseMeta.getName() + "]", e );
     }
   }
 
@@ -1903,17 +1881,17 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
    * <p>Contrary to previous versions of similar duplicated methods, this implementation
    * does not require quoted identifiers.
    *
-   * @param tablename The unquoted name of the table to check.<br> This is NOT the properly quoted name of the table or
+   * @param tableName The unquoted name of the table to check.<br> This is NOT the properly quoted name of the table or
    *                  the complete schema-table name combination.
    * @param schema    The unquoted name of the schema.
    * @return true if the table exists, false if it doesn't.
    */
-  public boolean checkTableExists( String schema, String tablename ) throws KettleDatabaseException {
+  public boolean checkTableExists( String schema, String tableName ) throws KettleDatabaseException {
 
     if ( useJdbcMeta() ) {
-      return checkTableExistsByDbMeta( schema, tablename );
+      return checkTableExistsByDbMeta( schema, tableName );
     } else {
-      return checkTableExists( databaseMeta.getQuotedSchemaTableCombination( schema, tablename ) );
+      return checkTableExists( databaseMeta.getQuotedSchemaTableCombination( schema, tableName ) );
     }
   }
 
@@ -2009,33 +1987,33 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
    * <p>Contrary to previous versions of similar duplicated methods, this implementation
    * does not require quoted identifiers.
    *
-   * @param schemaname     The name of the schema to check.
-   * @param tablename  The name of the table to check.
-   * @param columnname The name of the column to check.
+   * @param schemaName The name of the schema to check.
+   * @param tableName  The name of the table to check.
+   * @param columnName The name of the column to check.
    * @return true if the table exists, false if it doesn't.
    */
-  public boolean checkColumnExists( String schemaname, String tablename, String columnname )
+  public boolean checkColumnExists( String schemaName, String tableName, String columnName )
     throws KettleDatabaseException {
     if ( useJdbcMeta() ) {
-      return checkColumnExistsByDbMeta( schemaname, tablename, columnname );
+      return checkColumnExistsByDbMeta( schemaName, tableName, columnName );
     } else {
       return checkColumnExists(
-        databaseMeta.quoteField( columnname ),
-        databaseMeta.getQuotedSchemaTableCombination( schemaname, tablename ) );
+        databaseMeta.quoteField( columnName ),
+        databaseMeta.getQuotedSchemaTableCombination( schemaName, tableName ) );
     }
   }
 
-  public boolean checkColumnExistsByDbMeta( String schemaname, String tablename, String columnname )
+  public boolean checkColumnExistsByDbMeta( String schemaName, String tableName, String columnName )
     throws KettleDatabaseException {
     if ( log.isDebug() ) {
-      log.logDebug( "Checking if column [" + columnname + "] exists in table [" + tablename + "] !" );
+      log.logDebug( "Checking if column [" + columnName + "] exists in table [" + tableName + "] !" );
     }
 
     // First try the metadata
     try {
-      ResultSet columns = getColumnsMetaData( schemaname, tablename );
+      ResultSet columns = getColumnsMetaData( schemaName, tableName );
       while ( columns.next() ) {
-        if ( columnname.equals( columns.getString( "COLUMN_NAME" ) ) ) {
+        if ( columnName.equals( columns.getString( "COLUMN_NAME" ) ) ) {
           return true;
         }
       }
@@ -2155,12 +2133,12 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     return databaseMeta.getDatabaseInterface().checkIndexExists( this, schemaName, tableName, idxFields );
   }
 
-  public String getCreateIndexStatement( String tablename, String indexname, String[] idxFields, boolean tk,
+  public String getCreateIndexStatement( String tableName, String indexName, String[] idxFields, boolean tk,
                                          boolean unique, boolean bitmap, boolean semiColon ) {
-    return getCreateIndexStatement( null, tablename, indexname, idxFields, tk, unique, bitmap, semiColon );
+    return getCreateIndexStatement( null, tableName, indexName, idxFields, tk, unique, bitmap, semiColon );
   }
 
-  public String getCreateIndexStatement( String schemaname, String tablename, String indexname,
+  public String getCreateIndexStatement( String schemaName, String tableName, String indexName,
                                          String[] idxFields, boolean tk, boolean unique, boolean bitmap,
                                          boolean semiColon ) {
     StringBuilder crIndex = new StringBuilder();
@@ -2180,23 +2158,21 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       crIndex.append( "BITMAP " );
     }
 
-    crIndex.append( "INDEX " ).append( databaseMeta.quoteField( indexname ) ).append( " " );
-    crIndex.append( "ON " );
+    crIndex.append( "INDEX " ).append( databaseMeta.quoteField( indexName ) ).append( ' ' );
     // assume table has already been quoted (and possibly includes schema)
-    crIndex.append( tablename );
-    crIndex.append( "(" );
+    crIndex.append( "ON " ).append( tableName ).append( '(' );
     for ( int i = 0; i < idxFields.length; i++ ) {
       if ( i > 0 ) {
         crIndex.append( ", " );
       }
       crIndex.append( databaseMeta.quoteField( idxFields[ i ] ) );
     }
-    crIndex.append( ")" ).append( Const.CR );
+    crIndex.append( ')' ).append( Const.CR );
 
     crIndex.append( databaseInterface.getIndexTablespaceDDL( variables, databaseMeta ) );
 
     if ( semiColon ) {
-      crIndex.append( ";" ).append( Const.CR );
+      crIndex.append( ';' ).append( Const.CR );
     }
 
     return crIndex.toString();
@@ -2230,18 +2206,11 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
 
     if ( databaseMeta.supportsSequences() ) {
       String schemaSequence = databaseMeta.getQuotedSchemaTableCombination( schemaName, sequenceName );
-      crSeq += "CREATE SEQUENCE " + schemaSequence + " " + Const.CR; // Works
-      // for
-      // both
-      // Oracle
-      // and
-      // PostgreSQL
-      // :-)
+      crSeq += "CREATE SEQUENCE " + schemaSequence + " " + Const.CR; // Works for both Oracle and PostgreSQL
       crSeq += "START WITH " + startAt + " " + Const.CR;
       crSeq += "INCREMENT BY " + incrementBy + " " + Const.CR;
       if ( maxValue != null ) {
-        // "-1" means there is no maxvalue, must be handles different by DB2 /
-        // AS400
+        // "-1" means there is no maxvalue, must be handles different by DB2 / AS400
         //
         if ( databaseMeta.supportsSequenceNoMaxValueOption() && maxValue.trim().equals( "-1" ) ) {
           DatabaseInterface databaseInterface = databaseMeta.getDatabaseInterface();
@@ -2264,7 +2233,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
    * Returns a RowMeta describing the fields of a table.
    *
    * <p>This is a lighter implementation of {@link #getTableFields(String)} where
-   * metadata is used first and we only use statements when absolutely necessary.
+   * metadata is used first, and we only use statements when absolutely necessary.
    *
    * <p>Note that the ValueMeta returned here will not contain any actual values
    * and as such, this method should be used whenever a simple list of columns is required, and we're not planning on
@@ -2325,8 +2294,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       }
 
       // First get the fields through metadata
-      ResultSet rm =
-        connection.getMetaData().getColumns( null, schemaName, tableName, null );
+      ResultSet rm = connection.getMetaData().getColumns( null, schemaName, tableName, null );
 
       if ( fields == null ) {
         fields = new RowMeta();
@@ -2497,7 +2465,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         selStmt = connection.createStatement( ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY );
         try {
           if ( databaseMeta.isFetchSizeSupported() && selStmt.getMaxRows() >= 1 ) {
-            if ( databaseMeta.getDatabaseInterface().isMySQLVariant() ) {
+            if ( databaseMeta.isMySQLVariant() ) {
               selStmt.setFetchSize( Integer.MIN_VALUE );
             } else {
               selStmt.setFetchSize( 1 );
@@ -2507,19 +2475,15 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
             selStmt.setMaxRows( 1 );
           }
 
-          ResultSet r = selStmt.executeQuery( databaseMeta.stripCR( sql ) );
-          try {
+          try ( ResultSet r = selStmt.executeQuery( databaseMeta.stripCR( sql ) ) ) {
             fields = getRowInfo( r.getMetaData(), false, false );
-          } finally { // avoid leaking resources
-            r.close();
           }
         } finally { // avoid leaking resources
           selStmt.close();
           selStmt = null;
         }
       } else {
-        PreparedStatement ps = connection.prepareStatement( databaseMeta.stripCR( sql ) );
-        try {
+        try ( PreparedStatement ps = connection.prepareStatement( databaseMeta.stripCR( sql ) ) ) {
           if ( param ) {
             RowMetaInterface par = inform;
 
@@ -2533,8 +2497,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
 
             setValues( par, data, ps );
           }
-          ResultSet r = ps.executeQuery();
-          try {
+          try ( ResultSet r = ps.executeQuery() ) {
             //
             // See PDI-14893
             // If we're in this private fallback method, it's because the databasemeta returns false for
@@ -2544,11 +2507,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
             //
             ResultSetMetaData metadata = r.getMetaData();
             fields = getRowInfo( metadata, false, false );
-          } finally { // should always use a try/finally to avoid leaks
-            r.close();
           }
-        } finally { // should always use a try/finally to avoid leaks
-          ps.close();
         }
       }
     } catch ( Exception ex ) {
@@ -2770,18 +2729,18 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
   }
 
   public void setLookup( String table, String[] codes, String[] condition, String[] gets, String[] rename,
-                         String orderby ) throws KettleDatabaseException {
-    setLookup( table, codes, condition, gets, rename, orderby, false );
+                         String orderBy ) throws KettleDatabaseException {
+    setLookup( table, codes, condition, gets, rename, orderBy, false );
   }
 
   public void setLookup( String schema, String table, String[] codes, String[] condition, String[] gets,
-                         String[] rename, String orderby ) throws KettleDatabaseException {
-    setLookup( schema, table, codes, condition, gets, rename, orderby, false );
+                         String[] rename, String orderBy ) throws KettleDatabaseException {
+    setLookup( schema, table, codes, condition, gets, rename, orderBy, false );
   }
 
   public void setLookup( String tableName, String[] codes, String[] condition, String[] gets, String[] rename,
-                         String orderby, boolean checkForMultipleResults ) throws KettleDatabaseException {
-    setLookup( null, tableName, codes, condition, gets, rename, orderby, checkForMultipleResults );
+                         String orderBy, boolean checkForMultipleResults ) throws KettleDatabaseException {
+    setLookup( null, tableName, codes, condition, gets, rename, orderBy, checkForMultipleResults );
   }
 
   // Lookup certain fields in a table
@@ -2815,13 +2774,13 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         if ( "BETWEEN".equalsIgnoreCase( condition[ i ] ) ) {
           sql.append( " BETWEEN ? AND ? " );
         } else if ( "IS NULL".equalsIgnoreCase( condition[ i ] ) || "IS NOT NULL".equalsIgnoreCase( condition[ i ] ) ) {
-          sql.append( " " ).append( condition[ i ] ).append( " " );
+          sql.append( ' ' ).append( condition[ i ] ).append( ' ' );
         } else {
-          sql.append( " " ).append( condition[ i ] ).append( " ? " );
+          sql.append( ' ' ).append( condition[ i ] ).append( " ? " );
         }
       }
 
-      if ( orderby != null && orderby.length() != 0 ) {
+      if ( orderby != null && !orderby.isEmpty() ) {
         sql.append( " ORDER BY " ).append( orderby );
       }
 
@@ -2831,7 +2790,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         }
         prepStatementLookup = connection.prepareStatement( databaseMeta.stripCR( sql.toString() ) );
         if ( !checkForMultipleResults && databaseMeta.supportsSetMaxRows() ) {
-          prepStatementLookup.setMaxRows( 1 ); // alywas get only 1 line back!
+          prepStatementLookup.setMaxRows( 1 ); // always get only 1 line back!
         }
       } catch ( SQLException ex ) {
         throw new KettleDatabaseException( "Unable to prepare statement for update [" + sql + "]", ex );
@@ -2937,9 +2896,9 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         if ( "BETWEEN".equalsIgnoreCase( condition[ i ] ) ) {
           sql.append( " BETWEEN ? AND ? " );
         } else if ( "IS NULL".equalsIgnoreCase( condition[ i ] ) || "IS NOT NULL".equalsIgnoreCase( condition[ i ] ) ) {
-          sql.append( " " ).append( condition[ i ] ).append( " " );
+          sql.append( ' ' ).append( condition[ i ] ).append( ' ' );
         } else {
-          sql.append( " " ).append( condition[ i ] ).append( " ? " );
+          sql.append( ' ' ).append( condition[ i ] ).append( " ? " );
         }
       }
 
@@ -2959,21 +2918,21 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     }
   }
 
-  public void setProcLookup( String proc, String[] arg, String[] argdir, int[] argtype, String returnvalue,
-                             int returntype ) throws KettleDatabaseException {
+  public void setProcLookup( String proc, String[] arg, String[] argDir, int[] argType, String returnValue,
+                             int returnType ) throws KettleDatabaseException {
     try {
       log.snap( Metrics.METRIC_DATABASE_PREPARE_DBPROC_START, databaseMeta.getName() );
       StringBuilder sql;
       int pos = 0;
 
       sql = new StringBuilder( "{ " );
-      if ( returnvalue != null && returnvalue.length() != 0 ) {
+      if ( returnValue != null && !returnValue.isEmpty() ) {
         sql.append( "? = " );
       }
-      sql.append( "call " ).append( proc ).append( " " );
+      sql.append( "call " ).append( proc ).append( ' ' );
 
       if ( arg.length > 0 ) {
-        sql.append( "(" );
+        sql.append( '(' );
       }
 
       for ( int i = 0; i < arg.length; i++ ) {
@@ -2984,10 +2943,10 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       }
 
       if ( arg.length > 0 ) {
-        sql.append( ")" );
+        sql.append( ')' );
       }
 
-      sql.append( "}" );
+      sql.append( '}' );
 
       try {
         if ( log.isDetailed() ) {
@@ -2995,8 +2954,8 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         }
         cstmt = connection.prepareCall( sql.toString() );
         pos = 1;
-        if ( !Utils.isEmpty( returnvalue ) ) {
-          switch ( returntype ) {
+        if ( !Utils.isEmpty( returnValue ) ) {
+          switch ( returnType ) {
             case ValueMetaInterface.TYPE_NUMBER:
               cstmt.registerOutParameter( pos, java.sql.Types.DOUBLE );
               break;
@@ -3021,8 +2980,8 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
           pos++;
         }
         for ( int i = 0; i < arg.length; i++ ) {
-          if ( argdir[ i ].equalsIgnoreCase( "OUT" ) || argdir[ i ].equalsIgnoreCase( "INOUT" ) ) {
-            switch ( argtype[ i ] ) {
+          if ( argDir[ i ].equalsIgnoreCase( "OUT" ) || argDir[ i ].equalsIgnoreCase( "INOUT" ) ) {
+            switch ( argType[ i ] ) {
               case ValueMetaInterface.TYPE_NUMBER:
                 cstmt.registerOutParameter( i + pos, java.sql.Types.DOUBLE );
                 break;
@@ -3052,7 +3011,6 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     } finally {
       log.snap( Metrics.METRIC_DATABASE_PREPARE_DBPROC_STOP, databaseMeta.getName() );
     }
-
   }
 
   public Object[] getLookup() throws KettleDatabaseException {
@@ -3086,10 +3044,8 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
 
       if ( failOnMultipleResults ) {
         if ( ret != null && res.next() ) {
-          // if the previous row was null, there's no reason to try res.next()
-          // again.
-          // on DB2 this will even cause an exception (because of the buggy DB2
-          // JDBC driver).
+          // if the previous row was null, there's no reason to try res.next() again.
+          // on DB2 this will even cause an exception (because of the buggy DB2 JDBC driver).
           throw new KettleDatabaseException(
             "Only 1 row was expected as a result of a lookup, and at least 2 were found!" );
         }
@@ -3123,13 +3079,13 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     return dbmd;
   }
 
-  public String getDDL( String tablename, RowMetaInterface fields ) throws KettleDatabaseException {
-    return getDDL( tablename, fields, null, false, null, true );
+  public String getDDL( String tableName, RowMetaInterface fields ) throws KettleDatabaseException {
+    return getDDL( tableName, fields, null, false, null, true );
   }
 
-  public String getDDL( String tablename, RowMetaInterface fields, String tk, boolean useAutoinc, String pk )
+  public String getDDL( String tableName, RowMetaInterface fields, String tk, boolean useAutoinc, String pk )
     throws KettleDatabaseException {
-    return getDDL( tablename, fields, tk, useAutoinc, pk, true );
+    return getDDL( tableName, fields, tk, useAutoinc, pk, true );
   }
 
   public String getDDL( String tableName, RowMetaInterface fields, String tk, boolean useAutoinc, String pk,
@@ -3166,8 +3122,8 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     DatabaseInterface databaseInterface = databaseMeta.getDatabaseInterface();
     retval.append( databaseInterface.getCreateTableStatement() );
 
-    retval.append( tableName + Const.CR );
-    retval.append( "(" ).append( Const.CR );
+    retval.append( tableName ).append( Const.CR );
+    retval.append( '(' ).append( Const.CR );
     for ( int i = 0; i < fields.size(); i++ ) {
       if ( i > 0 ) {
         retval.append( ", " );
@@ -3178,22 +3134,21 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       ValueMetaInterface v = fields.getValueMeta( i );
       retval.append( databaseMeta.getFieldDefinition( v, tk, pk, useAutoinc ) );
     }
-    // At the end, before the closing of the statement, we might need to add
-    // some constraints...
+    // At the end, before the closing of the statement, we might need to add some constraints...
     // Technical keys
     if ( tk != null ) {
       if ( databaseMeta.requiresCreateTablePrimaryKeyAppend() ) {
-        retval.append( ", PRIMARY KEY (" ).append( tk ).append( ")" ).append( Const.CR );
+        retval.append( ", PRIMARY KEY (" ).append( tk ).append( ')' ).append( Const.CR );
       }
     }
 
     // Primary keys
     if ( pk != null ) {
       if ( databaseMeta.requiresCreateTablePrimaryKeyAppend() ) {
-        retval.append( ", PRIMARY KEY (" ).append( pk ).append( ")" ).append( Const.CR );
+        retval.append( ", PRIMARY KEY (" ).append( pk ).append( ')' ).append( Const.CR );
       }
     }
-    retval.append( ")" ).append( Const.CR );
+    retval.append( ')' ).append( Const.CR );
 
     retval.append( databaseMeta.getDatabaseInterface().getDataTablespaceDDL( variables, databaseMeta ) );
 
@@ -3203,7 +3158,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     }
 
     if ( semicolon ) {
-      retval.append( ";" );
+      retval.append( ';' );
     }
 
     return retval.toString();
@@ -3229,7 +3184,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       }
     }
 
-    if ( missing.size() != 0 ) {
+    if ( !missing.isEmpty() ) {
       for ( int i = 0; i < missing.size(); i++ ) {
         ValueMetaInterface v = missing.getValueMeta( i );
         retval.append( databaseMeta.getAddColumnStatement( tableName, v, tk, useAutoinc, pk, true ) );
@@ -3246,7 +3201,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       }
     }
 
-    if ( surplus.size() != 0 ) {
+    if ( !surplus.isEmpty() ) {
       for ( int i = 0; i < surplus.size(); i++ ) {
         ValueMetaInterface v = surplus.getValueMeta( i );
         retval.append( databaseMeta.getDropColumnStatement( tableName, v, tk, useAutoinc, pk, true ) );
@@ -3272,7 +3227,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       }
     }
 
-    if ( modify.size() > 0 ) {
+    if ( !modify.isEmpty() ) {
       for ( int i = 0; i < modify.size(); i++ ) {
         ValueMetaInterface v = modify.getValueMeta( i );
         retval.append( databaseMeta.getModifyColumnStatement( tableName, v, tk, useAutoinc, pk, true ) );
@@ -3366,7 +3321,6 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       rowMeta = null;
       RowMeta tmpMeta = null;
       try {
-
         ResultSetMetaData md = rs.getMetaData();
         tmpMeta = getMetaFromRow( row, md );
 
@@ -3395,7 +3349,6 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
           }
           selStmt = null;
         }
-
       }
 
       return new RowMetaAndData( tmpMeta, row );
@@ -3410,12 +3363,12 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       ParameterMetaData pmd = ps.getParameterMetaData();
       for ( int i = 1; i <= pmd.getParameterCount(); i++ ) {
         String name = "par" + i;
-        int sqltype = pmd.getParameterType( i );
+        int sqlType = pmd.getParameterType( i );
         int length = pmd.getPrecision( i );
         int precision = pmd.getScale( i );
         ValueMetaInterface val;
 
-        switch ( sqltype ) {
+        switch ( sqlType ) {
           case java.sql.Types.CHAR:
           case java.sql.Types.VARCHAR:
             val = new ValueMetaString( name );
@@ -3552,10 +3505,8 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         execStatement( sql, updateRowMeta, updateRowData );
 
       } else {
-
         insertRow( environmentSubstitute( logTable.getActualSchemaName() ), environmentSubstitute( logTable
           .getActualTableName() ), logRecord.getRowMeta(), logRecord.getData() );
-
       }
     } catch ( Exception e ) {
       DatabaseLogExceptionFactory.getExceptionStrategy( logTable, e )
@@ -3567,8 +3518,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
   public void cleanupLogRecords( LogTableCoreInterface logTable, String transJobName ) throws KettleDatabaseException {
     double timeout = Const.toDouble( Const.trim( environmentSubstitute( logTable.getTimeoutInDays() ) ), 0.0 );
     if ( timeout < 0.000001 ) {
-      // The timeout has to be at least a few seconds, otherwise we don't
-      // bother
+      // The timeout has to be at least a few seconds, otherwise we don't bother
       return;
     }
 
@@ -3656,8 +3606,6 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
 
   public synchronized Long getNextValue( Hashtable<String, Counter> counters, String schemaName, String tableName,
                                          String valKey ) throws KettleDatabaseException {
-    Long nextValue = null;
-
     String schemaTable = databaseMeta.getQuotedSchemaTableCombination( schemaName, tableName );
 
     String lookup = schemaTable + "." + databaseMeta.quoteField( valKey );
@@ -3668,6 +3616,8 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
       counter = counters.get( lookup );
     }
 
+    Long nextValue = null;
+
     if ( counter == null ) {
       RowMetaAndData rmad =
         getOneRow( "SELECT MAX(" + databaseMeta.quoteField( valKey ) + ") FROM " + schemaTable );
@@ -3676,19 +3626,14 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         try {
           Long tmp = rmad.getRowMeta().getInteger( rmad.getData(), 0 );
 
-          // A "select max(x)" on a table with no matching rows will return
-          // null.
-          if ( tmp != null ) {
-            previous = tmp.longValue();
-          } else {
-            previous = 0L;
-          }
+          // A "select max(x)" on a table with no matching rows will return null.
+          previous = Objects.requireNonNullElse( tmp, 0L );
         } catch ( KettleValueException e ) {
           throw new KettleDatabaseException(
             "Error getting the first long value from the max value returned from table : " + schemaTable );
         }
         counter = new Counter( previous + 1, 1 );
-        nextValue = Long.valueOf( counter.next() );
+        nextValue = counter.next();
         if ( counters != null ) {
           counters.put( lookup, counter );
         }
@@ -3696,7 +3641,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         throw new KettleDatabaseException( "Couldn't find maximum key value from table " + schemaTable );
       }
     } else {
-      nextValue = Long.valueOf( counter.next() );
+      nextValue = counter.next();
     }
 
     return nextValue;
@@ -3761,33 +3706,33 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     if ( monitor != null ) {
       monitor.setTaskName( "Opening query..." );
     }
-    ResultSet rset = openQuery( sql, params, data, fetchMode, lazyConversion );
+    ResultSet rSet = openQuery( sql, params, data, fetchMode, lazyConversion );
 
-    return getRows( rset, limit, monitor );
+    return getRows( rSet, limit, monitor );
   }
 
   /**
    * Reads the result of a ResultSet into an ArrayList
    *
-   * @param rset    the ResultSet to read out
+   * @param rSet    the ResultSet to read out
    * @param limit   <=0 means unlimited, otherwise this specifies the maximum number of rows read.
    * @param monitor The progress monitor to update while getting the rows.
    * @return An ArrayList of rows.
    * @throws KettleDatabaseException if something goes wrong.
    */
-  public List<Object[]> getRows( ResultSet rset, int limit, ProgressMonitorListener monitor )
+  public List<Object[]> getRows( ResultSet rSet, int limit, ProgressMonitorListener monitor )
     throws KettleDatabaseException {
     try {
       List<Object[]> result = new ArrayList<>();
       boolean stop = false;
       int i = 0;
 
-      if ( rset != null ) {
+      if ( rSet != null ) {
         if ( monitor != null && limit > 0 ) {
           monitor.beginTask( "Reading rows...", limit );
         }
         while ( ( limit <= 0 || i < limit ) && !stop ) {
-          Object[] row = getRow( rset );
+          Object[] row = getRow( rSet );
           if ( row != null ) {
             result.add( row );
             i++;
@@ -3801,7 +3746,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
             break;
           }
         }
-        closeQuery( rset );
+        closeQuery( rSet );
         if ( monitor != null ) {
           monitor.done();
         }
@@ -3824,10 +3769,10 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
    */
   public void forEachRow( String sql, int limit, java.util.function.Consumer<Object[]> callback )
     throws KettleDatabaseException {
-    try ( ResultSet rset = openQuery( sql ) ) {
+    try ( ResultSet rSet = openQuery( sql ) ) {
       int count = 0;
-      while ( rset != null && ( limit <= 0 || count < limit ) ) {
-        Object[] row = getRow( rset );
+      while ( rSet != null && ( limit <= 0 || count < limit ) ) {
+        Object[] row = getRow( rSet );
         if ( row == null ) {
           break;
         }
@@ -3898,13 +3843,13 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     return getTablenames( null, includeSchema );
   }
 
-  public String[] getTablenames( String schemanamein, boolean includeSchema ) throws KettleDatabaseException {
-    return getTablenames( schemanamein, includeSchema, null );
+  public String[] getTablenames( String schemaNameIn, boolean includeSchema ) throws KettleDatabaseException {
+    return getTablenames( schemaNameIn, includeSchema, null );
   }
 
-  public String[] getTablenames( String schemanamein, boolean includeSchema, Map<String, String> props )
+  public String[] getTablenames( String schemaNameIn, boolean includeSchema, Map<String, String> props )
     throws KettleDatabaseException {
-    Map<String, Collection<String>> tableMap = getTableMap( schemanamein, props );
+    Map<String, Collection<String>> tableMap = getTableMap( schemaNameIn, props );
     List<String> res = new ArrayList<>();
     for ( Map.Entry<String, Collection<String>> entry : tableMap.entrySet() ) {
       String schema = entry.getKey();
@@ -3924,40 +3869,40 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     return getTableMap( null );
   }
 
-  public Map<String, Collection<String>> getTableMap( String schemanamein ) throws KettleDatabaseException {
-    return getTableMap( schemanamein, null );
+  public Map<String, Collection<String>> getTableMap( String schemaNameIn ) throws KettleDatabaseException {
+    return getTableMap( schemaNameIn, null );
   }
 
-  public Map<String, Collection<String>> getTableMap( String schemanamein, Map<String, String> props )
+  public Map<String, Collection<String>> getTableMap( String schemaNameIn, Map<String, String> props )
     throws KettleDatabaseException {
-    String schemaname = schemanamein;
-    if ( schemaname == null && databaseMeta.useSchemaNameForTableList() ) {
-      schemaname = environmentSubstitute( databaseMeta.getUsername() ).toUpperCase();
+    String schemaName = schemaNameIn;
+    if ( schemaName == null && databaseMeta.useSchemaNameForTableList() ) {
+      schemaName = environmentSubstitute( databaseMeta.getUsername() ).toUpperCase();
     }
     Map<String, Collection<String>> tableMap = new HashMap<>();
-    ResultSet alltables = null;
+    ResultSet allTables = null;
     try {
-      alltables = databaseMeta.getTables( getDatabaseMetaData(), schemaname, null, databaseMeta.getTableTypes() );
-      while ( alltables.next() ) {
+      allTables = databaseMeta.getTables( getDatabaseMetaData(), schemaName, null, databaseMeta.getTableTypes() );
+      while ( allTables.next() ) {
         // due to PDI-743 with ODBC and MS SQL Server the order is changed and
         // try/catch included for safety
         String cat = "";
         try {
-          cat = alltables.getString( "TABLE_CAT" );
+          cat = allTables.getString( "TABLE_CAT" );
         } catch ( Exception e ) {
           // ignore
           if ( log.isDebug() ) {
-            log.logDebug( "Error getting tables for field TABLE_CAT (ignored): " + e.toString() );
+            log.logDebug( "Error getting tables for field TABLE_CAT (ignored)", e );
           }
         }
 
         String schema = "";
         try {
-          schema = alltables.getString( "TABLE_SCHEM" );
+          schema = allTables.getString( "TABLE_SCHEM" );
         } catch ( Exception e ) {
           // ignore
           if ( log.isDebug() ) {
-            log.logDebug( "Error getting tables for field TABLE_SCHEM (ignored): " + e.toString() );
+            log.logDebug( "Error getting tables for field TABLE_SCHEM (ignored)", e );
           }
         }
 
@@ -3965,7 +3910,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
           schema = cat;
         }
 
-        String table = alltables.getString( TABLES_META_DATA_TABLE_NAME );
+        String table = allTables.getString( TABLES_META_DATA_TABLE_NAME );
 
         if ( log.isRowLevel() ) {
           log.logRowlevel( toString(), "got table from meta-data: "
@@ -3977,7 +3922,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
           for ( Map.Entry<String, String> prop : props.entrySet() ) {
             String propName = prop.getKey();
 
-            String tableProperty = alltables.getString( propName );
+            String tableProperty = allTables.getString( propName );
             if ( tableProperty != null ) {
               String propValue = prop.getValue();
 
@@ -3991,15 +3936,15 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         }
       }
     } catch ( SQLException e ) {
-      log.logError( "Error getting tablenames from schema [" + schemaname + "]" );
+      log.logError( "Error getting tablenames from schema [" + schemaName + "]" );
     } finally {
       try {
-        if ( alltables != null ) {
-          alltables.close();
+        if ( allTables != null ) {
+          allTables.close();
         }
       } catch ( SQLException e ) {
         throw new KettleDatabaseException( "Error closing resultset after getting views from schema ["
-          + schemaname + "]", e );
+          + schemaName + "]", e );
       }
     }
 
@@ -4018,8 +3963,8 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     return getViews( null, includeSchema );
   }
 
-  public String[] getViews( String schemanamein, boolean includeSchema ) throws KettleDatabaseException {
-    Map<String, Collection<String>> viewMap = getViewMap( schemanamein );
+  public String[] getViews( String schemaNameIn, boolean includeSchema ) throws KettleDatabaseException {
+    Map<String, Collection<String>> viewMap = getViewMap( schemaNameIn );
     List<String> res = new ArrayList<>();
     for ( Map.Entry<String, Collection<String>> entry : viewMap.entrySet() ) {
       String schema = entry.getKey();
@@ -4039,41 +3984,41 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     return getViewMap( null );
   }
 
-  public Map<String, Collection<String>> getViewMap( String schemanamein ) throws KettleDatabaseException {
+  public Map<String, Collection<String>> getViewMap( String schemaNameIn ) throws KettleDatabaseException {
     if ( !databaseMeta.supportsViews() ) {
       return Collections.emptyMap();
     }
 
-    String schemaname = schemanamein;
-    if ( schemaname == null ) {
+    String schemaName = schemaNameIn;
+    if ( schemaName == null ) {
       if ( databaseMeta.useSchemaNameForTableList() ) {
-        schemaname = environmentSubstitute( databaseMeta.getUsername() ).toUpperCase();
+        schemaName = environmentSubstitute( databaseMeta.getUsername() ).toUpperCase();
       }
     }
 
     Map<String, Collection<String>> viewMap = new HashMap<>();
-    try ( ResultSet allviews = getDatabaseMeta()
-      .getTables( getDatabaseMetaData(), schemaname, null, databaseMeta.getViewTypes() ) ) {
-      while ( allviews.next() ) {
+    try ( ResultSet allViews = getDatabaseMeta()
+      .getTables( getDatabaseMetaData(), schemaName, null, databaseMeta.getViewTypes() ) ) {
+      while ( allViews.next() ) {
         // due to PDI-743 with ODBC and MS SQL Server the order is changed and
         // try/catch included for safety
         String cat = "";
         try {
-          cat = allviews.getString( "TABLE_CAT" );
+          cat = allViews.getString( "TABLE_CAT" );
         } catch ( Exception e ) {
           // ignore
           if ( log.isDebug() ) {
-            log.logDebug( "Error getting views for field TABLE_CAT (ignored): " + e.toString() );
+            log.logDebug( "Error getting views for field TABLE_CAT (ignored)", e);
           }
         }
 
         String schema = "";
         try {
-          schema = allviews.getString( "TABLE_SCHEM" );
+          schema = allViews.getString( "TABLE_SCHEM" );
         } catch ( Exception e ) {
           // ignore
           if ( log.isDebug() ) {
-            log.logDebug( "Error getting views for field TABLE_SCHEM (ignored): " + e.toString() );
+            log.logDebug( "Error getting views for field TABLE_SCHEM (ignored)", e);
           }
         }
 
@@ -4081,7 +4026,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
           schema = cat;
         }
 
-        String table = allviews.getString( TABLES_META_DATA_TABLE_NAME );
+        String table = allViews.getString( TABLES_META_DATA_TABLE_NAME );
 
         if ( log.isRowLevel() ) {
           log.logRowlevel( toString(), "got view from meta-data: "
@@ -4090,7 +4035,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         multimapPut( schema, table, viewMap );
       }
     } catch ( SQLException e ) {
-      throw new KettleDatabaseException( "Error getting views from schema [" + schemaname + "]", e );
+      throw new KettleDatabaseException( "Error getting views from schema [" + schemaName + "]", e );
     }
 
     if ( log.isDetailed() ) {
@@ -4108,8 +4053,8 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     return getSynonyms( null, includeSchema );
   }
 
-  public String[] getSynonyms( String schemanamein, boolean includeSchema ) throws KettleDatabaseException {
-    Map<String, Collection<String>> synonymMap = getSynonymMap( schemanamein );
+  public String[] getSynonyms( String schemaNameIn, boolean includeSchema ) throws KettleDatabaseException {
+    Map<String, Collection<String>> synonymMap = getSynonymMap( schemaNameIn );
     List<String> res = new ArrayList<>();
     for ( Map.Entry<String, Collection<String>> entry : synonymMap.entrySet() ) {
       String schema = entry.getKey();
@@ -4154,7 +4099,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         } catch ( Exception e ) {
           // ignore
           if ( log.isDebug() ) {
-            log.logDebug( "Error getting synonyms for field TABLE_CAT (ignored): " + e.toString() );
+            log.logDebug( "Error getting synonyms for field TABLE_CAT (ignored)", e );
           }
         }
 
@@ -4164,7 +4109,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         } catch ( Exception e ) {
           // ignore
           if ( log.isDebug() ) {
-            log.logDebug( "Error getting synonyms for field TABLE_SCHEM (ignored): " + e.toString() );
+            log.logDebug( "Error getting synonyms for field TABLE_SCHEM (ignored)", e );
           }
         }
 
@@ -4506,7 +4451,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
   public void shareVariablesWith( VariableSpace space ) {
     variables = space;
 
-    // Also share the variables with the meta data object
+    // Also share the variables with the metadata object
     // Make sure it's not the databaseMeta object itself. We would get an
     // infinite loop in that case.
     //
@@ -4520,17 +4465,17 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
     variables.injectVariables( prop );
   }
 
-  public RowMetaAndData callProcedure( String[] arg, String[] argdir, int[] argtype, String resultname,
-                                       int resulttype ) throws KettleDatabaseException {
+  public RowMetaAndData callProcedure( String[] arg, String[] argDir, int[] argType, String resultName,
+                                       int resultType ) throws KettleDatabaseException {
     RowMetaAndData ret;
     try {
       boolean moreResults = cstmt.execute();
       ret = new RowMetaAndData();
       int pos = 1;
-      if ( resultname != null && resultname.length() != 0 ) {
-        ValueMeta vMeta = new ValueMeta( resultname, resulttype );
+      if ( resultName != null && !resultName.isEmpty() ) {
+        ValueMeta vMeta = new ValueMeta( resultName, resultType );
         Object v = null;
-        switch ( resulttype ) {
+        switch ( resultType ) {
           case ValueMetaInterface.TYPE_BOOLEAN:
             v = cstmt.getBoolean( pos );
             break;
@@ -4572,10 +4517,10 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         pos++;
       }
       for ( int i = 0; i < arg.length; i++ ) {
-        if ( argdir[ i ].equalsIgnoreCase( "OUT" ) || argdir[ i ].equalsIgnoreCase( "INOUT" ) ) {
-          ValueMetaInterface vMeta = ValueMetaFactory.createValueMeta( arg[ i ], argtype[ i ] );
+        if ( argDir[ i ].equalsIgnoreCase( "OUT" ) || argDir[ i ].equalsIgnoreCase( "INOUT" ) ) {
+          ValueMetaInterface vMeta = ValueMetaFactory.createValueMeta( arg[ i ], argType[ i ] );
           Object v = null;
-          switch ( argtype[ i ] ) {
+          switch ( argType[ i ] ) {
             case ValueMetaInterface.TYPE_BOOLEAN:
               v = cstmt.getBoolean( pos + i );
               break;
@@ -4754,8 +4699,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
             case ValueMetaInterface.TYPE_BOOLEAN:
             case ValueMetaInterface.TYPE_STRING:
               // Have the database dialect do the quoting.
-              // This also adds the single quotes around the string (thanks to
-              // PostgreSQL)
+              // This also adds the single quotes around the string (thanks to PostgreSQL)
               //
               ins.append( databaseMeta.quoteSQLString( valueMeta.getString( valueData ) ) );
               break;
@@ -4837,14 +4781,14 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
   /**
    * Return primary key column names ...
    *
-   * @param tablename
+   * @param tableName
    * @throws KettleDatabaseException
    */
-  public String[] getPrimaryKeyColumnNames( String tablename ) throws KettleDatabaseException {
+  public String[] getPrimaryKeyColumnNames( String tableName ) throws KettleDatabaseException {
     List<String> names = new ArrayList<>();
     ResultSet allkeys = null;
     try {
-      allkeys = getDatabaseMetaData().getPrimaryKeys( null, null, tablename );
+      allkeys = getDatabaseMetaData().getPrimaryKeys( null, null, tableName );
       while ( allkeys.next() ) {
         String keyname = allkeys.getString( "PK_NAME" );
         String columnName = allkeys.getString( "COLUMN_NAME" );
@@ -4856,7 +4800,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         }
       }
     } catch ( SQLException e ) {
-      log.logError( toString(), "Error getting primary keys columns from table [" + tablename + "]" );
+      log.logError( toString(), "Error getting primary keys columns from table [" + tableName + "]" );
     } finally {
       try {
         if ( allkeys != null ) {
@@ -4864,7 +4808,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         }
       } catch ( SQLException e ) {
         throw new KettleDatabaseException( "Error closing connection while searching primary keys in table ["
-          + tablename + "]", e );
+          + tableName + "]", e );
       }
     }
     return names.toArray( new String[ names.size() ] );
@@ -4991,9 +4935,9 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
    * @param filename The file that contains SQL to execute
    * @return a Result object indicating the number of lines read, deleted, inserted, updated, ...
    * @throws KettleDatabaseException in case anything goes wrong.
-   * @sendSinglestatement send one statement
+   * @param sendSingleStatement send one statement
    */
-  public Result execStatementsFromFile( String filename, boolean sendSinglestatement ) throws KettleException {
+  public Result execStatementsFromFile( String filename, boolean sendSingleStatement ) throws KettleException {
     FileObject sqlFile = null;
     InputStream is = null;
     InputStreamReader bis = null;
@@ -5021,7 +4965,7 @@ public class Database implements VariableSpace, LoggingObjectInterface, Closeabl
         }
       }
 
-      if ( sendSinglestatement ) {
+      if ( sendSingleStatement ) {
         return execStatement( sql.toString() );
       } else {
         return execStatements( sql.toString() );
