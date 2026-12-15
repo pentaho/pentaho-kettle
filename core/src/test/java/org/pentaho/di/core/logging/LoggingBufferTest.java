@@ -179,4 +179,58 @@ public class LoggingBufferTest {
     Assert.assertEquals( 10, loggingBuffer.size() );
   }
 
+  @Test
+  public void testRemoveChannelsFromBuffer() {
+    LoggingBuffer loggingBuffer = new LoggingBuffer( 20 );
+    for ( int i = 0; i < 4; i++ ) {
+      KettleLoggingEvent event = new KettleLoggingEvent();
+      event.setMessage( new LogMessage( "msg-" + i, "ch-" + i, LogLevel.BASIC ) );
+      event.setTimeStamp( i );
+      loggingBuffer.addLogggingEvent( event );
+    }
+
+    // Null and empty collections are no-ops
+    loggingBuffer.removeChannelsFromBuffer( null );
+    loggingBuffer.removeChannelsFromBuffer( java.util.Collections.emptyList() );
+    Assert.assertEquals( 4, loggingBuffer.size() );
+
+    // Bulk removal with List removes matching channels in one scan
+    loggingBuffer.removeChannelsFromBuffer( java.util.Arrays.asList( "ch-0", "ch-2" ) );
+    Assert.assertEquals( 2, loggingBuffer.size() );
+
+    // Bulk removal with Set removes remaining requested channel while preserving others
+    loggingBuffer.removeChannelsFromBuffer( java.util.Collections.singleton( "ch-1" ) );
+    Assert.assertEquals( 1, loggingBuffer.size() );
+    Assert.assertTrue( loggingBuffer.getBuffer( "ch-3", false ).toString().contains( "msg-3" ) );
+  }
+
+  @Test
+  public void testGetBufferedChannelIds() {
+    LoggingBuffer loggingBuffer = new LoggingBuffer( 20 );
+    Assert.assertTrue( loggingBuffer.getBufferedChannelIds().isEmpty() );
+
+    KettleLoggingEvent ev1 = new KettleLoggingEvent();
+    ev1.setMessage( new LogMessage( "msg-1", "ch-a", LogLevel.BASIC ) );
+    loggingBuffer.addLogggingEvent( ev1 );
+
+    KettleLoggingEvent ev2 = new KettleLoggingEvent();
+    ev2.setMessage( new LogMessage( "msg-2", "ch-b", LogLevel.BASIC ) );
+    loggingBuffer.addLogggingEvent( ev2 );
+
+    KettleLoggingEvent evNull = new KettleLoggingEvent();
+    evNull.setMessage( new LogMessage( "msg-null", LogLevel.BASIC ) );
+    loggingBuffer.addLogggingEvent( evNull );
+
+    java.util.Set<String> ids = loggingBuffer.getBufferedChannelIds();
+    Assert.assertEquals( 2, ids.size() );
+    Assert.assertTrue( ids.contains( "ch-a" ) );
+    Assert.assertTrue( ids.contains( "ch-b" ) );
+
+    loggingBuffer.removeChannelFromBuffer( "ch-a" );
+    ids = loggingBuffer.getBufferedChannelIds();
+    Assert.assertEquals( 1, ids.size() );
+    Assert.assertFalse( ids.contains( "ch-a" ) );
+    Assert.assertTrue( ids.contains( "ch-b" ) );
+  }
+
 }
