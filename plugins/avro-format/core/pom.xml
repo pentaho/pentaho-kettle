@@ -30,7 +30,7 @@
     <maven.build.timestamp.format>yyyy/MM/dd hh\:mm</maven.build.timestamp.format>
     <pdi.version>11.1.0.0-SNAPSHOT</pdi.version>
     <tukaani-xz.version>1.10</tukaani-xz.version>
-    <zstd-jni.version>1.5.7-27</zstd-jni.version>
+    <zstd-jni.version>1.6.0-2</zstd-jni.version>
   </properties>
 
   <build>
