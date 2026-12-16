@@ -16,8 +16,8 @@ import org.pentaho.di.core.logging.LogChannelInterface;
 import org.pentaho.di.i18n.BaseMessages;
 
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Maps JDBC driver class names removed or deprecated by bundled drivers to their replacements.
@@ -33,7 +33,7 @@ public final class LegacyDriverClassResolver {
   private static final Map<String, String> REPLACEMENTS;
 
   static {
-    Map<String, String> replacements = new HashMap<>();
+    Map<String, String> replacements = new TreeMap<>( String.CASE_INSENSITIVE_ORDER );
     replacements.put( SNOWFLAKE_REMOVED_DRIVER_CLASS, SNOWFLAKE_DRIVER_CLASS );
     replacements.put( SNOWFLAKE_DEPRECATED_DRIVER_CLASS, SNOWFLAKE_DRIVER_CLASS );
     REPLACEMENTS = Collections.unmodifiableMap( replacements );

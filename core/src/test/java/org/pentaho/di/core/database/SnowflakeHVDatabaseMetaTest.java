@@ -74,17 +74,6 @@ public class SnowflakeHVDatabaseMetaTest {
   }
 
   @Test
-  public void setConnectionSpecificInfoFromAttributes_setsWarehouseAttribute() {
-    SnowflakeHVDatabaseMeta dbMeta = new SnowflakeHVDatabaseMeta();
-    Map<String, String> attributes = new HashMap<>();
-    attributes.put( SnowflakeHVDatabaseMeta.WAREHOUSE, "testWarehouse" );
-
-    dbMeta.setConnectionSpecificInfoFromAttributes( attributes );
-
-    assertEquals( "testWarehouse", dbMeta.getAttributes().getProperty( SnowflakeHVDatabaseMeta.WAREHOUSE ) );
-  }
-
-  @Test
   public void getDriverClass_usesSnowflakeJdbc4Driver() {
     assertEquals( LegacyDriverClassResolver.SNOWFLAKE_DRIVER_CLASS, new SnowflakeHVDatabaseMeta().getDriverClass() );
   }

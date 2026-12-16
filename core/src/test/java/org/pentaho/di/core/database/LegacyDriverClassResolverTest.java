@@ -50,12 +50,29 @@ public class LegacyDriverClassResolverTest {
   }
 
   @Test
+  public void resolvesMixedCaseLegacySnowflakeDriversAndWarns() {
+    String[] legacyDrivers = {
+      "com.Snowflake.client.jdbc.snowflakedriver",
+      " net.Snowflake.client.jdbc.snowflakedriver "
+    };
+    for ( String driverClass : legacyDrivers ) {
+      LogChannelInterface log = mock( LogChannelInterface.class );
+
+      assertTrue( LegacyDriverClassResolver.isLegacy( driverClass ) );
+      assertEquals( LegacyDriverClassResolver.SNOWFLAKE_DRIVER_CLASS,
+        LegacyDriverClassResolver.resolve( driverClass, "sf", log ) );
+      verify( log ).logMinimal( contains( driverClass.trim() ) );
+    }
+  }
+
+  @Test
   public void keepsCurrentAndUnknownDriversWithoutWarning() {
     LogChannelInterface log = mock( LogChannelInterface.class );
 
     assertEquals( LegacyDriverClassResolver.SNOWFLAKE_DRIVER_CLASS,
       LegacyDriverClassResolver.resolve( LegacyDriverClassResolver.SNOWFLAKE_DRIVER_CLASS, "sf", log ) );
     assertEquals( "org.h2.Driver", LegacyDriverClassResolver.resolve( "org.h2.Driver", "h2", log ) );
+    assertEquals( "ORG.H2.driver", LegacyDriverClassResolver.resolve( "ORG.H2.driver", "h2", log ) );
     assertNull( LegacyDriverClassResolver.resolve( null, "none", log ) );
     assertFalse( LegacyDriverClassResolver.isLegacy( "org.h2.Driver" ) );
     assertTrue( LegacyDriverClassResolver.isLegacy( LegacyDriverClassResolver.SNOWFLAKE_DEPRECATED_DRIVER_CLASS ) );

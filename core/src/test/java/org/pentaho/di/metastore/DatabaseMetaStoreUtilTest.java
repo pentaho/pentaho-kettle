@@ -58,6 +58,12 @@ public class DatabaseMetaStoreUtilTest {
   }
 
   @Test
+  public void infersSnowflakePluginFromMixedCaseLegacyDrivers() throws Exception {
+    assertSnowflakePlugin( "com.Snowflake.client.jdbc.snowflakedriver" );
+    assertSnowflakePlugin( " net.Snowflake.client.jdbc.snowflakedriver " );
+  }
+
+  @Test
   public void infersUnrelatedPluginFromDriver() throws Exception {
     DatabaseMeta databaseMeta = DatabaseMetaStoreUtil.loadDatabaseMetaFromDatabaseElement(
       metaStore, newElement( "org.h2.Driver" ) );
