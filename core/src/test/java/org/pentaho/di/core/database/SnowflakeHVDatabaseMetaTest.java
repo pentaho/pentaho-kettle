@@ -72,4 +72,9 @@ public class SnowflakeHVDatabaseMetaTest {
 
     assertEquals( expected, result );
   }
+
+  @Test
+  public void getDriverClass_usesSnowflakeJdbc4Driver() {
+    assertEquals( LegacyDriverClassResolver.SNOWFLAKE_DRIVER_CLASS, new SnowflakeHVDatabaseMeta().getDriverClass() );
+  }
 }
