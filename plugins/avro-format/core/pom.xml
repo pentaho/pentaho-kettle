@@ -19,7 +19,7 @@
     <maven.build.timestamp.format>yyyy/MM/dd hh\:mm</maven.build.timestamp.format>
     <commons-lang.version>2.6</commons-lang.version>
     <pdi.version>11.0.0.0-SNAPSHOT</pdi.version>
-    <zstd-jni.version>1.5.7-27</zstd-jni.version>
+    <zstd-jni.version>1.6.0-2</zstd-jni.version>
   </properties>
 
   <build>
