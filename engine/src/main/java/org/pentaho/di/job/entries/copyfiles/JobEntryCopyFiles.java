@@ -48,6 +48,7 @@ import org.pentaho.di.core.exception.KettleDatabaseException;
 import org.pentaho.di.core.exception.KettleException;
 import org.pentaho.di.core.exception.KettleXMLException;
 import org.pentaho.di.core.variables.VariableSpace;
+import org.pentaho.di.core.vfs.CancellableFileCopy;
 import org.pentaho.di.core.vfs.IKettleVFS;
 import org.pentaho.di.core.vfs.KettleVFS;
 import org.pentaho.di.core.xml.XMLHandler;
@@ -339,9 +340,13 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
     List<RowMetaAndData> rows = result.getRows();
     RowMetaAndData resultRow = null;
 
-    int NbrFail = 0;
-
     NbrFail = 0;
+    result.setResult( false );
+    result.setNrErrors( 0 );
+    if ( parentJob.isStopped() ) {
+      result.setStopped( true );
+      return result;
+    }
 
     if ( isBasic() ) {
       logBasic( BaseMessages.getString( PKG, "JobCopyFiles.Log.Starting" ) );
@@ -359,9 +364,6 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
       String[] vsourcefilefolder = preprocessfilefilder( source_filefolder );
       String[] vdestinationfilefolder = preprocessfilefilder( destination_filefolder );
       String[] vwildcard = wildcard;
-
-      result.setResult( false );
-      result.setNrErrors( 1 );
 
       if ( arg_from_previous ) {
         if ( isDetailed() ) {
@@ -388,7 +390,7 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
             }
 
             if ( !processFileFolder( vsourcefilefolder_previous, vdestinationfilefolder_previous, vwildcard_previous,
-              parentJob, result ) ) {
+              parentJob, result ) && !parentJob.isStopped() ) {
               // The copy process fail
               NbrFail++;
             }
@@ -414,7 +416,8 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
                 environmentSubstitute( vwildcard[ i ] ) ) );
             }
 
-            if ( !processFileFolder( vsourcefilefolder[i], vdestinationfilefolder[i], vwildcard[i], parentJob, result ) ) {
+            if ( !processFileFolder( vsourcefilefolder[i], vdestinationfilefolder[i], vwildcard[i], parentJob, result )
+              && !parentJob.isStopped() ) {
               // The copy process fail
               NbrFail++;
             }
@@ -433,11 +436,11 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
     }
 
     // Check if all files was process with success
-    if ( NbrFail == 0 ) {
+    result.setNrErrors( NbrFail );
+    if ( parentJob.isStopped() ) {
+      result.setStopped( true );
+    } else if ( NbrFail == 0 ) {
       result.setResult( true );
-      result.setNrErrors( 0 );
-    } else {
-      result.setNrErrors( NbrFail );
     }
 
     return result;
@@ -490,9 +493,9 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
               // Source is a file, destination is a folder
               // Copy the file to the destination folder
 
-              destinationfilefolder.copyFrom( sourcefilefolder.getParent(), new TextOneFileSelector(
+              CancellableFileCopy.copyFrom( destinationfilefolder, sourcefilefolder.getParent(), new TextOneFileSelector(
                 sourcefilefolder.getParent().toString(), sourcefilefolder.getName().getBaseName(),
-                destinationfilefolder.toString() ) );
+                destinationfilefolder.toString() ), parentJob::isStopped );
               if ( isDetailed() ) {
                 logDetailed( BaseMessages.getString( PKG, "JobCopyFiles.Log.FileCopied", KettleVFS.getFriendlyURI( sourcefilefolder ),
                         KettleVFS.getFriendlyURI( destinationfilefolder ) ) );
@@ -501,8 +504,8 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
             } else if ( sourcefilefolder.getType().equals( FileType.FILE ) && destination_is_a_file ) {
               // Source is a file, destination is a file
 
-              destinationfilefolder.copyFrom( sourcefilefolder, new TextOneToOneFileSelector(
-                destinationfilefolder ) );
+              CancellableFileCopy.copyFrom( destinationfilefolder, sourcefilefolder, new TextOneToOneFileSelector(
+                destinationfilefolder ), parentJob::isStopped );
             } else {
               // Both source and destination are folders
               if ( isDetailed() ) {
@@ -514,10 +517,15 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
               TextFileSelector textFileSelector =
                 new TextFileSelector( sourcefilefolder, destinationfilefolder, realWildcard, parentJob );
               try {
-                destinationfilefolder.copyFrom( sourcefilefolder, textFileSelector );
+                CancellableFileCopy.copyFrom( destinationfilefolder, sourcefilefolder, textFileSelector,
+                  parentJob::isStopped );
               } finally {
                 textFileSelector.shutdown();
               }
+            }
+
+            if ( parentJob.isStopped() ) {
+              return false;
             }
 
             // Remove Files if needed
@@ -607,6 +615,12 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
 
       }
     } catch ( FileSystemException fse ) {
+      if ( parentJob.isStopped() ) {
+        if ( isDebug() ) {
+          logDebug( Const.getStackTracker( fse ) );
+        }
+        return false;
+      }
       logError( BaseMessages.getString( PKG, "JobCopyFiles.Error.Exception.CopyProcessFileSystemException", fse
         .getMessage() ) );
       Throwable throwable = fse.getCause();
@@ -615,6 +629,12 @@ public class JobEntryCopyFiles extends JobEntryBase implements Cloneable, JobEnt
         throwable = throwable.getCause();
       }
     } catch ( Exception e ) {
+      if ( parentJob.isStopped() ) {
+        if ( isDebug() ) {
+          logDebug( Const.getStackTracker( e ) );
+        }
+        return false;
+      }
       logError( BaseMessages.getString(
         PKG, "JobCopyFiles.Error.Exception.CopyProcess", KettleVFS.getInstance( parentJobMeta.getBowl() )
           .getFriendlyURI( realSourceFilefoldername, variables ),
