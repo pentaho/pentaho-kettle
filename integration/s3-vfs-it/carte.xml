@@ -1,0 +1,14 @@
+<slave_config>
+  <allowedExecuteFileSchemes>
+    <scheme>pvfs</scheme>
+    <scheme>file</scheme>
+  </allowedExecuteFileSchemes>
+  <slaveserver>
+    <name>pdi-it</name>
+    <hostname>127.0.0.1</hostname>
+    <port>18881</port>
+    <username>cluster</username>
+    <password>cluster</password>
+    <master>N</master>
+  </slaveserver>
+</slave_config>

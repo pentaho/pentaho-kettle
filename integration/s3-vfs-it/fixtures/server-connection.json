@@ -1,0 +1,26 @@
+{
+  "name": "pdi-it",
+  "type": "s3",
+  "accessKey": "test",
+  "secretKey": "test",
+  "authType": 0,
+  "region": "us-east-1",
+  "endpoint": "http://s3:8333",
+  "pathStyleAccess": "true",
+  "defaultS3Config": "true",
+  "signatureVersion": "AWSS3V4SignerType",
+  "connectionType": 1,
+  "baRoles": ["Administrator", "Authenticated"],
+  "properties": {
+    "name": "pdi-it",
+    "accessKey": "test",
+    "secretKey": "test",
+    "authType": "0",
+    "region": "us-east-1",
+    "endpoint": "http://s3:8333",
+    "pathStyleAccess": "true",
+    "defaultS3Config": "true",
+    "signatureVersion": "AWSS3V4SignerType",
+    "connectionType": "1"
+  }
+}
