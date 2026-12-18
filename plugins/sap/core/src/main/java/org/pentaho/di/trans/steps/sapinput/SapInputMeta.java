@@ -51,7 +51,8 @@ import org.w3c.dom.Node;
  */
 @Step( id = "SAPINPUT", image = "ui/images/deprecated.svg", i18nPackageName = "org.pentaho.di.trans.steps.sapinput",
      name = "SapInput.Step.Name", description = "SapInput.Step.Description",
-     categoryDescription = "i18n:org.pentaho.di.trans.step:BaseStep.Category.Deprecated" )
+     categoryDescription = "i18n:org.pentaho.di.trans.step:BaseStep.Category.Deprecated",
+     documentationUrl = "http://wiki.pentaho.com/display/EAI/SAP+Input+%28Deprecated%29" )
 public class SapInputMeta extends BaseStepMeta implements StepMetaInterface {
   private static final String XML_TAG_PARAMETERS = "parameters";
 

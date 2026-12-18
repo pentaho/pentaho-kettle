@@ -53,7 +53,8 @@ import org.w3c.dom.Node;
 @Step( id = "GetPreviousRowField", image = "PRV.svg",
   i18nPackageName = "org.pentaho.di.trans.steps.getpreviousrowfield", name = "GetPreviousRowFieldMeta.Name",
   description = "GetPreviousRowFieldMeta.Description",
-  categoryDescription = "i18n:org.pentaho.di.job:JobCategory.Category.Deprecated" )
+  categoryDescription = "i18n:org.pentaho.di.job:JobCategory.Category.Deprecated",
+  documentationUrl = "http://wiki.pentaho.com/display/EAI/Get+previous+row+fields" )
 
 public class GetPreviousRowFieldMeta extends BaseStepMeta implements StepMetaInterface {
 
