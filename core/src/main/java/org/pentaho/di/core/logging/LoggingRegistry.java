@@ -33,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
 
 /**
  * This class keeps track of all LoggingObjects that implement the LoggingObjectInterface which register with the
@@ -65,7 +66,7 @@ public class LoggingRegistry {
 
   /** Max Size of the Registry that it shall purge based on. Note: This is not a strict/hard limit, the Map object can
    * grow above this number and will it attempt to "purge" below it. **/
-  private int maxSize;
+  private volatile int maxSize;
   private static final int DEFAULT_MAX_SIZE = 10000;
 
   /** Scheduled executor that executes Purge method based on purgeTimeout. **/
@@ -79,7 +80,7 @@ public class LoggingRegistry {
   /** Stat that counts the amount of Objects removed from registry map.**/
   private int purgedObjectCount;
   private boolean purgeTimerScheduledAlready = false;
-  private volatile Runnable purgeCycleListener;
+  private volatile IntConsumer purgeCycleListener;
 
   /** Sync object **/
   private final Object syncObject = new Object();
@@ -706,7 +707,8 @@ public class LoggingRegistry {
   /**
    * Setups and schedules the PurgeTimer task.
    */
-  private void installPurgeTimer() {
+  @VisibleForTesting
+  void installPurgeTimer() {
     if ( purgeExecutor != null ) {
       purgeExecutor.shutdownNow();
     }
@@ -731,9 +733,9 @@ public class LoggingRegistry {
     } catch ( Exception e ) {
       logError( "Unexpected error during LoggingRegistry purge cycle", e );
     } finally {
-      Runnable listener = purgeCycleListener;
+      IntConsumer listener = purgeCycleListener;
       if ( listener != null ) {
-        listener.run();
+        listener.accept( purgeTimerCount.get() );
       }
     }
   }
@@ -826,7 +828,7 @@ public class LoggingRegistry {
   }
 
   @VisibleForTesting
-  void setPurgeCycleListener( Runnable listener ) {
+  void setPurgeCycleListener( IntConsumer listener ) {
     this.purgeCycleListener = listener;
   }
 
