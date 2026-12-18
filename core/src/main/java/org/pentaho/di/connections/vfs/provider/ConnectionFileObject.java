@@ -27,6 +27,8 @@ import org.apache.commons.vfs2.provider.AbstractFileName;
 import org.apache.commons.vfs2.provider.AbstractFileObject;
 import org.apache.commons.vfs2.util.RandomAccessMode;
 import org.pentaho.di.core.vfs.AliasedFileObject;
+import org.pentaho.di.core.vfs.CancelMonitor;
+import org.pentaho.di.core.vfs.CancellableFileCopy;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -54,7 +56,7 @@ import java.io.OutputStream;
  */
 @SuppressWarnings( "resource" )
 public abstract class ConnectionFileObject extends AbstractFileObject<ConnectionFileSystem>
-  implements AliasedFileObject {
+  implements AliasedFileObject, CancellableFileCopy {
 
   @NonNull
   public static final String DELIMITER = FileName.SEPARATOR;
@@ -96,6 +98,11 @@ public abstract class ConnectionFileObject extends AbstractFileObject<Connection
   @Override
   public void copyFrom( FileObject file, FileSelector selector ) throws FileSystemException {
     requireResolvedFileObject().copyFrom( file, selector );
+  }
+
+  @Override
+  public void copyFrom( FileObject file, FileSelector selector, CancelMonitor cancellation ) throws FileSystemException {
+    CancellableFileCopy.copyFrom( requireResolvedFileObject(), file, selector, cancellation );
   }
 
   @Override

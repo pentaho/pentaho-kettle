@@ -11,7 +11,11 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.pentaho.amazon.s3.provider.S3Provider;
+import org.pentaho.di.core.Result;
 import org.pentaho.di.core.variables.Variables;
+import org.pentaho.di.job.Job;
+import org.pentaho.di.job.JobMeta;
+import org.pentaho.di.job.entries.copyfiles.JobEntryCopyFiles;
 import org.pentaho.s3.vfs.support.KettleS3Environment;
 import org.pentaho.s3.vfs.support.S3FaultProxy;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -23,6 +27,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -117,6 +126,99 @@ public class S3MoveCopyIT {
   @Timeout( 10 )
   void failedPvfsCopyAndUploadRetainBothErrors() throws Exception {
     assertCopyFallback( "pvfs-failure", "pvfs", true );
+  }
+
+  @Test
+  @Timeout( 60 )
+  void stoppingMultipartCopyDoesNotPublishDestinationOrProcessLaterFiles() throws Exception {
+    assertStoppedMultipartCopy( "file-to-file", true );
+  }
+
+  @Test
+  @Timeout( 60 )
+  void stoppingMultipartCopyIntoAFolderDoesNotPublishDestinationOrProcessLaterFiles() throws Exception {
+    assertStoppedMultipartCopy( "file-to-folder", false );
+  }
+
+  private void assertStoppedMultipartCopy( String name, boolean destinationIsFile ) throws Exception {
+    String prefix = "copy-stop/" + name + "/";
+    String destinationKey = prefix + ( destinationIsFile ? "destination.bin" : "output/source.bin" );
+    String laterKey = prefix + ( destinationIsFile ? "later-copy.txt" : "output/later.txt" );
+    byte[] content = new byte[ 12 * 1024 * 1024 ]; // Above the SDK's 8 MiB multipart threshold.
+    try ( FileObject source = resolve( prefix + "source.bin" );
+          OutputStream out = source.getContent().getOutputStream() ) {
+      out.write( content );
+    }
+    write( prefix + "later.txt", "later source" );
+    if ( !destinationIsFile ) {
+      try ( FileObject folder = resolve( prefix + "output" ) ) {
+        folder.createFolder();
+      }
+    }
+
+    PausedCopy fault = new PausedCopy();
+    ExecutorService worker = Executors.newSingleThreadExecutor();
+    try ( S3FaultProxy proxy = new S3FaultProxy( S3_MOCK.getServiceEndpoint(), fault ) ) {
+      KettleS3Environment proxied = new KettleS3Environment( proxy.endpoint() );
+      String root = proxied.createDefaultConnection( KettleS3Environment.BUCKET ) + "/" + prefix;
+      JobMeta meta = new JobMeta();
+      meta.setBowl( proxied.bowl() );
+      meta.setName( "stopped S3 copy" );
+      Job job = new Job( null, meta );
+      JobEntryCopyFiles entry = new JobEntryCopyFiles( "copy" );
+      entry.setParentJob( job );
+      entry.setParentJobMeta( meta );
+      entry.initializeVariablesFrom( meta );
+      entry.allocate( 2 );
+      entry.source_filefolder = new String[] { root + "source.bin", root + "later.txt" };
+      entry.destination_filefolder = destinationIsFile
+        ? new String[] { root + "destination.bin", root + "later-copy.txt" }
+        : new String[] { root + "output", root + "output" };
+      entry.wildcard = new String[] { "", "" };
+      entry.setDestinationIsAFile( destinationIsFile );
+      entry.setoverwrite_files( true );
+      entry.setRemoveSourceFiles( true );
+      entry.setAddresultfilesname( true );
+
+      Future<Result> copying = worker.submit( () -> entry.execute( new Result(), 0 ) );
+      try {
+        assertTrue( fault.partsStarted.await( 15, TimeUnit.SECONDS ), "both real part-copy requests must start" );
+        assertFalse( copying.isDone(), "copy must still be active when Stop is requested" );
+        job.stopAll();
+
+        Result result = copying.get( 10, TimeUnit.SECONDS );
+        assertTrue( result.isStopped() );
+        assertFalse( result.getResult() );
+        assertEquals( 0, result.getNrErrors(), "Stop must not count as a copy error" );
+        assertTrue( result.getResultFiles().isEmpty(), "stopped copy must not add result files" );
+        assertTrue( fault.aborted.await( 10, TimeUnit.SECONDS ), "multipart abort must reach S3Mock" );
+
+        // Let the outstanding HTTP requests settle before checking that no object was published.
+        fault.release.countDown();
+        assertTrue( fault.partsFinished.await( 10, TimeUnit.SECONDS ), "in-flight part requests must settle" );
+        assertFalse( fault.completed.await( 1, TimeUnit.SECONDS ), "Stop must prevent multipart completion" );
+        assertEquals( 0, fault.uploads.get(), "cancellation must not fall back to streaming upload" );
+      } finally {
+        job.stopAll();
+        fault.release.countDown();
+      }
+    } finally {
+      worker.shutdownNow();
+      assertTrue( worker.awaitTermination( 10, TimeUnit.SECONDS ), "copy worker must not leak" );
+    }
+
+    // Read through the independent, non-proxied connection so cached metadata cannot hide a late copy.
+    try ( FileObject source = resolve( prefix + "source.bin" );
+          FileObject destination = resolve( destinationKey );
+          FileObject later = resolve( laterKey ) ) {
+      source.refresh();
+      destination.refresh();
+      later.refresh();
+      assertContent( source, content );
+      assertFalse( destination.exists(), "stopped copy must not publish the destination" );
+      assertFalse( later.exists(), "Stop must skip later copy rows" );
+      assertEquals( "later source", read( resolve( prefix + "later.txt" ) ) );
+    }
   }
 
   /**
@@ -217,6 +319,48 @@ public class S3MoveCopyIT {
 
   private FileObject resolve( String path ) throws Exception {
     return environment.vfs().getFileObject( bucketUri + "/" + path );
+  }
+
+  private static final class PausedCopy implements S3FaultProxy.Fault {
+    private final CountDownLatch partsStarted = new CountDownLatch( 2 );
+    private final CountDownLatch release = new CountDownLatch( 1 );
+    private final CountDownLatch partsFinished = new CountDownLatch( 2 );
+    private final CountDownLatch aborted = new CountDownLatch( 1 );
+    private final CountDownLatch completed = new CountDownLatch( 1 );
+    private final AtomicInteger uploads = new AtomicInteger();
+
+    @Override
+    public Optional<S3FaultProxy.Failure> reject( HttpExchange exchange ) {
+      String query = exchange.getRequestURI().getRawQuery();
+      if ( "PUT".equals( exchange.getRequestMethod() ) ) {
+        if ( exchange.getRequestHeaders().containsKey( "x-amz-copy-source" ) ) {
+          partsStarted.countDown();
+          try {
+            if ( !release.await( 30, TimeUnit.SECONDS ) ) {
+              throw new IllegalStateException( "Timed out waiting to release part copies" );
+            }
+          } catch ( InterruptedException e ) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException( "Interrupted while pausing part copies", e );
+          }
+        } else {
+          uploads.incrementAndGet();
+        }
+      } else if ( "POST".equals( exchange.getRequestMethod() ) && query != null && query.contains( "uploadId=" ) ) {
+        completed.countDown();
+      }
+      return Optional.empty();
+    }
+
+    @Override
+    public void forwarded( HttpExchange exchange, int status ) {
+      if ( "PUT".equals( exchange.getRequestMethod() )
+        && exchange.getRequestHeaders().containsKey( "x-amz-copy-source" ) ) {
+        partsFinished.countDown();
+      } else if ( "DELETE".equals( exchange.getRequestMethod() ) && status / 100 == 2 ) {
+        aborted.countDown();
+      }
+    }
   }
 
   private static final class CopyFault implements S3FaultProxy.Fault {
