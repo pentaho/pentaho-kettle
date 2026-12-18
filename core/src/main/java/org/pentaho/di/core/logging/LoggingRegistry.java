@@ -32,6 +32,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * This class keeps track of all LoggingObjects that implement the LoggingObjectInterface which register with the
@@ -74,10 +75,11 @@ public class LoggingRegistry {
 
   // Statistics
   /** Stat that counts the amount of the times the purge task is invoked.**/
-  private int purgeTimerCount;
+  private final AtomicInteger purgeTimerCount = new AtomicInteger( 0 );
   /** Stat that counts the amount of Objects removed from registry map.**/
   private int purgedObjectCount;
   private boolean purgeTimerScheduledAlready = false;
+  private volatile Runnable purgeCycleListener;
 
   /** Sync object **/
   private final Object syncObject = new Object();
@@ -89,7 +91,7 @@ public class LoggingRegistry {
     this.registerPurgeQueue = new ConcurrentLinkedQueue<>();
 
     this.lastModificationTime = new Date();
-    this.purgeTimerCount = 0;
+    this.purgeTimerCount.set( 0 );
     this.purgedObjectCount = 0;
   }
 
@@ -555,7 +557,7 @@ public class LoggingRegistry {
       fileWriterBuffers.clear();
       registerPurgeQueue.clear();
 
-      purgeTimerCount = 0;
+      purgeTimerCount.set( 0 );
       purgedObjectCount = 0;
 
       if ( purgeExecutor != null ) {
@@ -612,12 +614,12 @@ public class LoggingRegistry {
         }
 
         removeOrphans();
-        purgeTimerCount++;
+        purgeTimerCount.incrementAndGet();
       }
     }
 
     logDebug( String.format( "LoggingRegistry Stats:%n   MapSize= %d | PurgeQueueSize= %d | PurgeCount= %d | PurgeObjectCount= %d ",
-      map.size(), registerPurgeQueue.size(), purgeTimerCount, purgedObjectCount ) );
+      map.size(), registerPurgeQueue.size(), purgeTimerCount.get(), purgedObjectCount ) );
   }
 
   /**
@@ -725,9 +727,14 @@ public class LoggingRegistry {
   private void runPurgeCycle() {
     try {
       purgeRegistry();
-      purgeTimerCount++;
+      purgeTimerCount.incrementAndGet();
     } catch ( Exception e ) {
       logError( "Unexpected error during LoggingRegistry purge cycle", e );
+    } finally {
+      Runnable listener = purgeCycleListener;
+      if ( listener != null ) {
+        listener.run();
+      }
     }
   }
 
@@ -815,7 +822,12 @@ public class LoggingRegistry {
 
   @VisibleForTesting
   int getPurgeTimerCount() {
-    return purgeTimerCount;
+    return purgeTimerCount.get();
+  }
+
+  @VisibleForTesting
+  void setPurgeCycleListener( Runnable listener ) {
+    this.purgeCycleListener = listener;
   }
 
   @VisibleForTesting
