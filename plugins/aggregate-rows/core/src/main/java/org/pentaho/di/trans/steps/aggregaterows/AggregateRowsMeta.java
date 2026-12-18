@@ -50,7 +50,8 @@ import org.w3c.dom.Node;
 @Step( id = "AggregateRows", image = "AGG.svg",
   i18nPackageName = "org.pentaho.di.trans.steps.aggregaterows", name = "AggregateRowsMeta.Name",
   description = "AggregateRowsMeta.Description",
-  categoryDescription = "i18n:org.pentaho.di.job:JobCategory.Category.Deprecated" )
+  categoryDescription = "i18n:org.pentaho.di.job:JobCategory.Category.Deprecated",
+  documentationUrl = "http://wiki.pentaho.com/display/EAI/Aggregate+Rows" )
 
 public class AggregateRowsMeta extends BaseStepMeta implements StepMetaInterface {
   private static Class<?> PKG = AggregateRowsMeta.class; // for i18n purposes, needed by Translator2!!

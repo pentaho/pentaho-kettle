@@ -48,7 +48,8 @@ import org.pentaho.di.trans.steps.execsqlrow.ExecSQLRowMeta;
 import org.pentaho.di.ui.core.dialog.ErrorDialog;
 import org.pentaho.di.ui.trans.step.BaseStepDialog;
 
-@PluginDialog( id = "ExecSQLRow", image = "SQLROW.svg", pluginType = PluginDialog.PluginType.STEP )
+@PluginDialog( id = "ExecSQLRow", image = "SQLROW.svg", pluginType = PluginDialog.PluginType.STEP,
+    documentationUrl = "pdi-transformation-steps-reference-overview/execute-row-sql-script-cp" )
 public class ExecSQLRowDialog extends BaseStepDialog implements StepDialogInterface {
   private static Class<?> PKG = ExecSQLRowMeta.class; // for i18n purposes, needed by Translator2!!
 
