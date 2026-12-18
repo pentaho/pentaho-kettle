@@ -35,6 +35,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.regex.Pattern;
 
 import org.apache.commons.vfs2.FileContent;
 import org.apache.commons.vfs2.FileObject;
@@ -54,6 +55,7 @@ public class KettleVFSImpl implements IKettleVFS {
   private static Class<?> PKG = KettleVFS.class; // for i18n purposes, needed by Translator2!!
   private static final int TIMEOUT_LIMIT = 9000;
   private static final int TIME_TO_SLEEP_STEP = 50;
+  private static final Pattern URI_SCHEME_PATTERN = Pattern.compile( "^[a-zA-Z][a-zA-Z0-9+.-]*:" );
 
   private final Bowl bowl;
 
@@ -113,6 +115,10 @@ public class KettleVFSImpl implements IKettleVFS {
       fsOptions = getFileSystemOptions( scheme, vfsFilename, space, fsOptions );
 
       String filename = KettleVFS.normalizePath( vfsFilename, scheme );
+      if ( scheme == null && !vfsFilename.startsWith( "\\\\" )
+        && ( new File( vfsFilename ).isAbsolute() || !URI_SCHEME_PATTERN.matcher( vfsFilename ).find() ) ) {
+        return fsManager.toFileObject( new File( filename ) );
+      }
 
       return fsOptions != null ? fsManager.resolveFile( filename, fsOptions ) : fsManager.resolveFile( filename );
 
