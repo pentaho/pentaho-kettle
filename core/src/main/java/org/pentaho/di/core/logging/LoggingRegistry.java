@@ -33,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
 
 /**
@@ -80,7 +81,7 @@ public class LoggingRegistry {
   /** Stat that counts the amount of Objects removed from registry map.**/
   private int purgedObjectCount;
   private boolean purgeTimerScheduledAlready = false;
-  private volatile IntConsumer purgeCycleListener;
+  private final AtomicReference<IntConsumer> purgeCycleListener = new AtomicReference<>();
 
   /** Sync object **/
   private final Object syncObject = new Object();
@@ -733,7 +734,7 @@ public class LoggingRegistry {
     } catch ( Exception e ) {
       logError( "Unexpected error during LoggingRegistry purge cycle", e );
     } finally {
-      IntConsumer listener = purgeCycleListener;
+      IntConsumer listener = purgeCycleListener.get();
       if ( listener != null ) {
         listener.accept( purgeTimerCount.get() );
       }
@@ -829,7 +830,7 @@ public class LoggingRegistry {
 
   @VisibleForTesting
   void setPurgeCycleListener( IntConsumer listener ) {
-    this.purgeCycleListener = listener;
+    this.purgeCycleListener.set( listener );
   }
 
   @VisibleForTesting
