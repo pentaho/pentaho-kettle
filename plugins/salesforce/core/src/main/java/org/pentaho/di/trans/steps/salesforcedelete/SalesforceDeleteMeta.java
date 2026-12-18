@@ -45,7 +45,7 @@ import org.w3c.dom.Node;
     description = "SalesforceDelete.TypeTooltipDesc.SalesforceDelete",
     categoryDescription = "i18n:org.pentaho.di.trans.step:BaseStep.Category.Output",
     image = "SFD.svg",
-    documentationUrl = "pdia-data-integration/pdi-transformation-steps-reference-overview/salesforce-delete" )
+    documentationUrl = "pdia-data-integration/10.2-data-integration/pdi-transformation-steps-reference-overview/salesforce-delete" )
 public class SalesforceDeleteMeta extends SalesforceStepMeta {
   private static Class<?> PKG = SalesforceDeleteMeta.class; // for i18n purposes, needed by Translator2!!
 

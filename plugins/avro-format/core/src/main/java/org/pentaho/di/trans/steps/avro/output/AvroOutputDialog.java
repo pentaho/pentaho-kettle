@@ -64,7 +64,7 @@ import java.util.List;
 import java.util.function.BiConsumer;
 
 @PluginDialog( id = "AvroOutput", image = "AO.svg", pluginType = PluginDialog.PluginType.STEP,
-        documentationUrl = "pdia-data-integration/pdi-transformation-steps-reference-overview/avro-output" )
+        documentationUrl = "pdia-data-integration/10.2-data-integration/pdi-transformation-steps-reference-overview/avro-output" )
 public class AvroOutputDialog extends BaseAvroStepDialog implements StepDialogInterface {
 
   private static final Class<?> PKG = AvroOutputMeta.class;

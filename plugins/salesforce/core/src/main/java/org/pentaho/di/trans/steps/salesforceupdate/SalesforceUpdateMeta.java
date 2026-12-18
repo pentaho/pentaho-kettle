@@ -45,7 +45,7 @@ import org.w3c.dom.Node;
     description = "SalesforceUpdate.TypeTooltipDesc.SalesforceUpdate",
     categoryDescription = "i18n:org.pentaho.di.trans.step:BaseStep.Category.Output",
     image = "SFUD.svg",
-    documentationUrl = "pdia-data-integration/pdi-transformation-steps-reference-overview/salesforce-update" )
+    documentationUrl = "pdia-data-integration/10.2-data-integration/pdi-transformation-steps-reference-overview/salesforce-update" )
 public class SalesforceUpdateMeta extends SalesforceStepMeta {
   private static Class<?> PKG = SalesforceUpdateMeta.class; // for i18n purposes, needed by Translator2!!
 
