@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<transformation>
+  <info>
+    <name>PVFS then raw S3 in one step</name><directory>/</directory>
+    <parameters>
+      <parameter><name>PDI_POC_FIRST</name><default_value/><description/></parameter>
+      <parameter><name>PDI_POC_SECOND</name><default_value/><description/></parameter>
+      <parameter><name>PDI_POC_RESULT</name><default_value/><description/></parameter>
+      <parameter><name>PDI_POC_ENDPOINT_B</name><default_value/><description/></parameter>
+    </parameters>
+    <size_rowset>10000</size_rowset><sleep_time_empty>50</sleep_time_empty><sleep_time_full>50</sleep_time_full>
+    <feedback_shown>Y</feedback_shown><feedback_size>50000</feedback_size>
+  </info>
+  <order><hop><from>Get file names</from><to>Save names</to><enabled>Y</enabled></hop></order>
+  <step>
+    <name>Get file names</name><type>GetFileNames</type><distribute>Y</distribute><copies>1</copies>
+    <filter><filterfiletype>all_files</filterfiletype></filter>
+    <doNotFailIfNoFile>N</doNotFailIfNoFile><rownum>N</rownum><isaddresult>Y</isaddresult><filefield>N</filefield>
+    <rownum_field/><filename_Field/><wildcard_Field/><exclude_wildcard_Field/><dynamic_include_subfolders>N</dynamic_include_subfolders><limit>0</limit>
+    <file>
+      <name>${PDI_POC_FIRST}</name><filemask/><exclude_filemask/><file_required>Y</file_required><include_subfolders>N</include_subfolders>
+      <name>${PDI_POC_SECOND}</name><filemask/><exclude_filemask/><file_required>Y</file_required><include_subfolders>N</include_subfolders>
+    </file>
+    <GUI><xloc>100</xloc><yloc>150</yloc><draw>Y</draw></GUI>
+  </step>
+  <step>
+    <name>Save names</name><type>TextFileOutput</type><distribute>Y</distribute><copies>1</copies>
+    <separator>;</separator><enclosure>"</enclosure><header>N</header><footer>N</footer><format>Unix</format><compression>None</compression><encoding>UTF-8</encoding>
+    <file><name>${PDI_POC_RESULT}</name><extention>txt</extention><append>N</append><split>N</split><haspartno>N</haspartno><add_date>N</add_date><add_time>N</add_time><add_to_result_filenames>N</add_to_result_filenames></file>
+    <fields><field><name>filename</name><type>String</type><length>-1</length><precision>-1</precision></field></fields>
+    <GUI><xloc>300</xloc><yloc>150</yloc><draw>Y</draw></GUI>
+  </step>
+</transformation>

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<job>
+  <name>PVFS then default raw URL</name><description/><extended_description/><job_version/><directory>/</directory>
+  <parameters>
+    <parameter><name>PDI_POC_CONNECTION_A</name><default_value/><description/></parameter>
+    <parameter><name>PDI_POC_RAW_SOURCE</name><default_value/><description/></parameter>
+    <parameter><name>PDI_POC_PVFS_RESULT</name><default_value/><description/></parameter>
+    <parameter><name>PDI_POC_RAW_RESULT</name><default_value/><description/></parameter>
+    <parameter><name>PDI_POC_ENDPOINT_B</name><default_value/><description/></parameter>
+  </parameters>
+  <entries>
+    <entry>
+      <name>Start</name><description/><type>SPECIAL</type><start>Y</start><dummy>N</dummy><repeat>N</repeat>
+      <schedulerType>0</schedulerType><interval>60</interval><hour>12</hour><minutes>0</minutes><weekDay>1</weekDay><DayOfMonth>1</DayOfMonth>
+      <parallel>N</parallel><draw>Y</draw><nr>0</nr><xloc>100</xloc><yloc>100</yloc>
+    </entry>
+    <entry>
+      <name>Read PVFS</name><description/><type>COPY_FILES</type>
+      <copy_empty_folders>N</copy_empty_folders><arg_from_previous>N</arg_from_previous><overwrite_files>Y</overwrite_files>
+      <include_subfolders>N</include_subfolders><remove_source_files>N</remove_source_files><add_result_filesname>N</add_result_filesname>
+      <destination_is_a_file>Y</destination_is_a_file><create_destination_folder>N</create_destination_folder>
+      <fields><field><source_filefolder>pvfs://${PDI_POC_CONNECTION_A}/bucket-b/input.txt</source_filefolder><source_configuration_name/><destination_filefolder>${PDI_POC_PVFS_RESULT}</destination_filefolder><destination_configuration_name/><wildcard/></field></fields>
+      <parallel>N</parallel><draw>Y</draw><nr>0</nr><xloc>260</xloc><yloc>100</yloc>
+    </entry>
+    <entry>
+      <name>Read raw</name><description/><type>COPY_FILES</type>
+      <copy_empty_folders>N</copy_empty_folders><arg_from_previous>N</arg_from_previous><overwrite_files>Y</overwrite_files>
+      <include_subfolders>N</include_subfolders><remove_source_files>N</remove_source_files><add_result_filesname>N</add_result_filesname>
+      <destination_is_a_file>Y</destination_is_a_file><create_destination_folder>N</create_destination_folder>
+      <fields><field><source_filefolder>${PDI_POC_RAW_SOURCE}</source_filefolder><source_configuration_name/><destination_filefolder>${PDI_POC_RAW_RESULT}</destination_filefolder><destination_configuration_name/><wildcard/></field></fields>
+      <parallel>N</parallel><draw>Y</draw><nr>0</nr><xloc>420</xloc><yloc>100</yloc>
+    </entry>
+  </entries>
+  <hops>
+    <hop><from>Start</from><to>Read PVFS</to><from_nr>0</from_nr><to_nr>0</to_nr><enabled>Y</enabled><evaluation>Y</evaluation><unconditional>Y</unconditional></hop>
+    <hop><from>Read PVFS</from><to>Read raw</to><from_nr>0</from_nr><to_nr>0</to_nr><enabled>Y</enabled><evaluation>Y</evaluation><unconditional>N</unconditional></hop>
+  </hops>
+  <notepads/>
+</job>

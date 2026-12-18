@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<element>
+  <id>poc-b</id><value/><type>String</type>
+  <children>
+    <child><id>name</id><value>poc-b</value><type>String</type></child>
+    <child><id>authType</id><value>0</value><type>String</type></child>
+    <child><id>accessKey</id><value>poc-user-b</value><type>String</type></child>
+    <child><id>secretKey</id><value>poc-secret-b</value><type>String</type></child>
+    <child><id>region</id><value>us-east-1</value><type>String</type></child>
+    <child><id>endpoint</id><value>${PDI_POC_ENDPOINT_B}</value><type>String</type></child>
+    <child><id>pathStyleAccess</id><value>true</value><type>String</type></child>
+    <child><id>defaultS3Config</id><value>false</value><type>String</type></child>
+    <child><id>signatureVersion</id><value>AWSS3V4SignerType</value><type>String</type></child>
+    <child><id>connectionType</id><value>1</value><type>String</type></child>
+  </children>
+  <name>poc-b</name><security><owner/><owner-permissions-list/></security>
+</element>
