@@ -395,7 +395,7 @@ public class LoggingRegistryTest {
   public void testPurgeTimerSurvivesUncaughtExceptionAndContinuesPurging() throws Exception {
     LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
     loggingRegistry.setMaxSize( 10 );
-    loggingRegistry.setPurgeTimeout( 30 );
+    loggingRegistry.setPurgeTimeout( 60000 );
     loggingRegistry.schedulePurgeTimer();
     loggingRegistry.reset();
 
@@ -403,13 +403,6 @@ public class LoggingRegistryTest {
       // Inject a hostile LoggingObjectInterface that throws on getLogChannelId() during the first purge cycle
       AtomicInteger countAtThrow = new AtomicInteger( -1 );
       CountDownLatch postRecoveryCycleCompleted = new CountDownLatch( 1 );
-
-      loggingRegistry.setPurgeCycleListener( () -> {
-        int thrownCount = countAtThrow.get();
-        if ( thrownCount >= 0 && loggingRegistry.getPurgeTimerCount() > thrownCount ) {
-          postRecoveryCycleCompleted.countDown();
-        }
-      } );
 
       LoggingObjectInterface throwingObj = mock( LoggingObjectInterface.class );
       when( throwingObj.getLogChannelId() ).thenAnswer( inv -> {
@@ -420,6 +413,17 @@ public class LoggingRegistryTest {
       } );
       loggingRegistry.enqueueForPurge( throwingObj );
       populateLoggingRegistry( 15, loggingRegistry, true, false );
+
+      loggingRegistry.setPurgeCycleListener( count -> {
+        int thrownCount = countAtThrow.get();
+        if ( thrownCount >= 0 && count > thrownCount ) {
+          postRecoveryCycleCompleted.countDown();
+        }
+      } );
+
+      // Start the fast purge schedule only after setup and listener installation are complete
+      loggingRegistry.setPurgeTimeout( 20 );
+      loggingRegistry.installPurgeTimer();
 
       assertTrue( "Second purge cycle should complete after first cycle exception",
         postRecoveryCycleCompleted.await( 3, TimeUnit.SECONDS ) );
@@ -439,34 +443,38 @@ public class LoggingRegistryTest {
   public void testPurgeCycleCompletesAllUpdatesBeforeSignalingListener() throws Exception {
     LoggingRegistry loggingRegistry = LoggingRegistry.getInstance();
     loggingRegistry.setMaxSize( 10 );
-    loggingRegistry.setPurgeTimeout( 20 );
+    loggingRegistry.setPurgeTimeout( 60000 );
     loggingRegistry.schedulePurgeTimer();
     loggingRegistry.reset();
 
     try {
-      CountDownLatch cycleDone = new CountDownLatch( 1 );
-      AtomicInteger sizeAtCycleEnd = new AtomicInteger( -1 );
-      AtomicInteger countAtCycleEnd = new AtomicInteger( -1 );
+      CountDownLatch firstCycleDone = new CountDownLatch( 1 );
+      AtomicInteger sizeAtFirstCallback = new AtomicInteger( -1 );
+      AtomicInteger countAtFirstCallback = new AtomicInteger( -1 );
 
       populateLoggingRegistry( 15, loggingRegistry, true, false );
 
-      loggingRegistry.setPurgeCycleListener( () -> {
-        if ( loggingRegistry.getRegistryMapSize() < 10 && cycleDone.getCount() > 0 ) {
-          sizeAtCycleEnd.set( loggingRegistry.getRegistryMapSize() );
-          countAtCycleEnd.set( loggingRegistry.getPurgeTimerCount() );
-          cycleDone.countDown();
+      // Unconditionally capture the very first callback so any premature notification fails the test
+      loggingRegistry.setPurgeCycleListener( count -> {
+        if ( sizeAtFirstCallback.compareAndSet( -1, loggingRegistry.getRegistryMapSize() ) ) {
+          countAtFirstCallback.set( count );
+          firstCycleDone.countDown();
         }
       } );
 
-      assertTrue( "Purge cycle should complete and notify listener",
-        cycleDone.await( 3, TimeUnit.SECONDS ) );
+      // Start the fast purge schedule only after population and listener installation are complete
+      loggingRegistry.setPurgeTimeout( 20 );
+      loggingRegistry.installPurgeTimer();
 
-      assertThat( "Map should already be purged when listener fires",
-        sizeAtCycleEnd.get(), lessThan( 10 ) );
-      assertTrue( "purgeTimerCount should already be incremented when listener fires",
-        countAtCycleEnd.get() >= 2 );
+      assertTrue( "First purge cycle should complete and notify listener",
+        firstCycleDone.await( 3, TimeUnit.SECONDS ) );
+
+      assertThat( "Map should already be purged when first callback fires",
+        sizeAtFirstCallback.get(), lessThan( 10 ) );
+      assertTrue( "purgeTimerCount should already be incremented when first callback fires",
+        countAtFirstCallback.get() >= 2 );
       assertTrue( "purgeTimerCount must be visible to the test thread without invoking invokePurge()",
-        loggingRegistry.getPurgeTimerCount() >= countAtCycleEnd.get() );
+        loggingRegistry.getPurgeTimerCount() >= countAtFirstCallback.get() );
     } finally {
       loggingRegistry.setPurgeCycleListener( null );
       loggingRegistry.setPurgeTimeout( 60000 );
