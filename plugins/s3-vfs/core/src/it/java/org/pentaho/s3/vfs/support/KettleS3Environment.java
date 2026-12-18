@@ -66,6 +66,10 @@ public class KettleS3Environment {
     return KettleVFS.getInstance( bowl );
   }
 
+  public Bowl bowl() {
+    return bowl;
+  }
+
   /**
    * The bootstrap is invoked directly because its lifecycle plugin is discovered by scanning the plugin
    * folder, which does not happen on a test classpath.
