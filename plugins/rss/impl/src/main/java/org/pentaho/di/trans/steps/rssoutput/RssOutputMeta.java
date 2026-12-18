@@ -53,7 +53,7 @@ import org.pentaho.di.core.annotations.Step;
         description = "BaseStep.TypeTooltipDesc.RssOutput",
         categoryDescription = "i18n:org.pentaho.di.trans.step:BaseStep.Category.Output",
         image = "RRO.svg",
-        documentationUrl = "http://wiki.pentaho.com/display/EAI/Rss",
+        documentationUrl = "http://wiki.pentaho.com/display/EAI/Rss+Output",
         i18nPackageName = "org.pentaho.di.trans.steps.rssoutput" )
 
 public class RssOutputMeta extends BaseStepMeta implements StepMetaInterface {

@@ -112,7 +112,8 @@ import org.pentaho.di.ui.trans.step.BaseStepDialog;
 import org.pentaho.di.ui.trans.steps.userdefinedjavaclass.UserDefinedJavaClassCodeSnippits.Category;
 import org.pentaho.di.ui.trans.steps.userdefinedjavaclass.UserDefinedJavaClassCodeSnippits.Snippit;
 
-@PluginDialog( id = "UserDefinedJavaClass", image = "UJC.svg", pluginType = PluginDialog.PluginType.STEP )
+@PluginDialog( id = "UserDefinedJavaClass", image = "UJC.svg", pluginType = PluginDialog.PluginType.STEP,
+    documentationUrl = "pdia-data-integration/10.2-data-integration/pdi-transformation-steps-reference-overview/user-defined-java-class" )
 public class UserDefinedJavaClassDialog extends BaseStepDialog implements StepDialogInterface {
   private static Class<?> PKG = UserDefinedJavaClassMeta.class;
 

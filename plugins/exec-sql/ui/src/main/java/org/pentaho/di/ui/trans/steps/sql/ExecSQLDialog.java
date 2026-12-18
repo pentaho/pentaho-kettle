@@ -66,7 +66,8 @@ import org.pentaho.di.ui.spoon.job.JobGraph;
 import org.pentaho.di.ui.trans.step.BaseStepDialog;
 import org.pentaho.di.ui.trans.steps.tableinput.SQLValuesHighlight;
 
-@PluginDialog( id = "ExecSQL", image = "SQL.svg", pluginType = PluginDialog.PluginType.STEP )
+@PluginDialog( id = "ExecSQL", image = "SQL.svg", pluginType = PluginDialog.PluginType.STEP,
+    documentationUrl = "pdia-data-integration/10.2-data-integration/pdi-transformation-steps-reference-overview/execute-sql-script-cp" )
 public class ExecSQLDialog extends BaseStepDialog implements StepDialogInterface {
   private static Class<?> PKG = ExecSQLMeta.class; // for i18n purposes, needed by Translator2!!
 
