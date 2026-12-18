@@ -1,0 +1,57 @@
+services:
+  postgres:
+    image: postgres@sha256:d0f363f8366fbc3f52d172c6e76bc27151c3d643b870e1062b4e8bfe65baf609
+    environment:
+      POSTGRES_DB: testdb
+      POSTGRES_USER: testuser
+      POSTGRES_PASSWORD: testpass
+    volumes:
+      - ${PDI_IT_POSTGRES_INIT_DIR:?Set the PostgreSQL initialization directory}:/docker-entrypoint-initdb.d:ro
+    networks:
+      default:
+        aliases: [postgres-hostname]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U testuser -d testdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  s3:
+    image: chrislusf/seaweedfs@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
+    command: [server, -s3, -ip=0.0.0.0, -s3.port=8333]
+    ports: ["127.0.0.1:9000:8333"]
+
+  mail:
+    image: greenmail/standalone@sha256:d6db42a4fc258fec0948b1ae7b579fd06947cc92087c162ec0597972a6c36850
+    environment:
+      GREENMAIL_OPTS: -Dgreenmail.setup.test.smtp -Dgreenmail.setup.test.pop3 -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=test:password@test.local
+    ports: ["127.0.0.1:3025:3025", "127.0.0.1:3110:3110"]
+
+  server:
+    image: ${PDI_IT_SERVER_IMAGE:?Set the pinned Pentaho Server image}
+    platform: linux/amd64
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_started
+      mail:
+        condition: service_started
+    environment:
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set the S3 access key}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set the S3 secret key}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:?Set the S3 region}
+      AWS_IGNORE_CONFIGURED_ENDPOINT_URLS: ${AWS_IGNORE_CONFIGURED_ENDPOINT_URLS:-false}
+      AWS_EC2_METADATA_DISABLED: "true"
+      JAVA_TOOL_OPTIONS: -DPDI_TEST_MAIL_PASSWORD=password
+    ports: ["127.0.0.1:18882:8080"]
+    volumes:
+      - ${PDI_IT_SERVER_DIR:?Set the published server directory}:/home/devuser/pentaho/pentaho-server
+      - ${PDI_IT_SHARED_DIR:?Set the shared test directory}:/pdi-it
+      - ${PDI_IT_CONTEXT_XML:?Set the server context.xml}:/home/devuser/pentaho/pentaho-server/tomcat/webapps/pentaho/META-INF/context.xml:ro
+      - ${PDI_IT_PLUGIN_DIR:?Set the built plugin directory}:/home/devuser/pentaho/pentaho-server/pentaho-solutions/system/kettle/plugins/pentaho-s3-vfs-plugin:ro
+      - ${PDI_IT_ENGINE_JAR:?Set the built engine JAR}:/home/devuser/pentaho/pentaho-server/tomcat/webapps/pentaho/WEB-INF/lib/kettle-engine-${PDI_IT_BUILD:?Set the exact baseline build}.jar:ro
+      - ${PDI_IT_CORE_JAR:?Set the built core JAR}:/home/devuser/pentaho/pentaho-server/tomcat/webapps/pentaho/WEB-INF/lib/kettle-core-${PDI_IT_BUILD}.jar:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["cd /home/devuser/pentaho/pentaho-server && ./start-pentaho.sh && exec tail -f /dev/null"]

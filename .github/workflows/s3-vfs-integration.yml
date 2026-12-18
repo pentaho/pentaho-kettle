@@ -1,0 +1,275 @@
+name: S3 VFS Integration Tests
+
+on:
+  pull_request:
+  push:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      build:
+        description: 'Exact build (A.B.C.D-N); leave blank for latest 11.1'
+        required: false
+        type: string
+      mode:
+        description: 'Test the published build or overlay checked-out artifacts'
+        required: true
+        type: choice
+        default: published
+        options:
+          - published
+          - checkout
+
+permissions:
+  contents: read
+
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require protected environment configuration
+        env:
+          SECURITY_READY: ${{ vars.PDI_IT_SECURITY_READY }}
+          IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork }}
+        run: |
+          if [[ "$IS_FORK" == true ]]; then
+            echo '::error::Fork PRs cannot run the credentialed integration suite.'
+            exit 1
+          fi
+          if [[ "$SECURITY_READY" != true ]]; then
+            echo '::error::Configure and protect the integration-tests environment and AWS credentials, then set PDI_IT_SECURITY_READY to true.'
+            exit 1
+          fi
+
+  integration:
+    needs: readiness
+    runs-on: ${{ vars.PDI_IT_RUNNER || 'ubuntu-latest' }}
+    environment: integration-tests
+    timeout-minutes: 300
+    outputs:
+      summary: ${{ steps.summary.outputs.summary }}
+      build: ${{ steps.resolve.outputs.build }}
+    env:
+      PDI_IT_BUILD_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event_name == 'schedule' && 'published' || 'checkout') }}
+      PDI_IT_SERVER_IMAGE: ${{ vars.PDI_IT_SERVER_IMAGE }}
+      PDI_IT_LICENSE_FILE: ${{ vars.PDI_IT_LICENSE_FILE }}
+      PDI_IT_REFERENCE_DIR: ${{ github.workspace }}/platform-fixtures
+      RESOLVE_REPO_MIRROR: https://${{ vars.ARTIFACTORY_HOST }}/artifactory/pnt-mvn/
+      NEXUS_DEPLOY_USER: ${{ secrets.PENTAHO_CICD_ONE_USER }}
+      NEXUS_DEPLOY_PASSWORD: ${{ secrets.PENTAHO_CICD_ONE_KEY }}
+    steps:
+      - name: Check trust and prerequisites
+        env:
+          IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork }}
+          REGISTRY: ${{ vars.ARTIFACTORY_HOST }}
+          FIXTURE_REPOSITORY: ${{ vars.PDI_IT_FIXTURE_REPOSITORY }}
+          FIXTURE_SHA: ${{ vars.PDI_IT_FIXTURE_SHA }}
+          FIXTURE_TOKEN: ${{ secrets.PDI_IT_FIXTURE_REPO_TOKEN || secrets.HV_ACTIONS_GIT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "$IS_FORK" == true ]]; then
+            echo '::error::Fork PRs cannot access the private runtime and build credentials; run this check in a trusted branch.'
+            exit 1
+          fi
+          if ! ruby -r rexml/document -r json -e ''; then
+            echo '::error::Ruby with the REXML and JSON libraries is required.'
+            exit 1
+          fi
+          for name in PDI_IT_SERVER_IMAGE NEXUS_DEPLOY_USER NEXUS_DEPLOY_PASSWORD REGISTRY FIXTURE_REPOSITORY FIXTURE_SHA FIXTURE_TOKEN; do
+            if [[ -z "${!name:-}" ]]; then echo "::error::Missing required CI setting: $name"; exit 1; fi
+          done
+          if [[ ! "$FIXTURE_SHA" =~ ^[0-9a-f]{40}$ ]]; then echo '::error::PDI_IT_FIXTURE_SHA must be a full commit SHA.'; exit 1; fi
+
+      - name: Retrieve common Maven settings
+        id: common-maven
+        uses: pentaho/actions-common@stable
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.PDI_IT_FIXTURE_REPOSITORY }}
+          ref: ${{ vars.PDI_IT_FIXTURE_SHA }}
+          token: ${{ secrets.PDI_IT_FIXTURE_REPO_TOKEN || secrets.HV_ACTIONS_GIT_TOKEN }}
+          path: platform-fixtures
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.ARTIFACTORY_HOST }}
+          username: ${{ secrets.PENTAHO_CICD_ONE_USER }}
+          password: ${{ secrets.PENTAHO_CICD_ONE_KEY }}
+
+      - name: Resolve matching published build
+        id: resolve
+        env:
+          PDI_IT_REQUESTED_BUILD: ${{ inputs.build }}
+          PDI_IT_ARCHIVE_DIR: ${{ runner.temp }}/pdi-build-archives
+        run: bash integration/s3-vfs-it/resolve-build.sh
+
+      - name: Build checked-out runtime artifacts
+        id: build
+        if: env.PDI_IT_BUILD_MODE == 'checkout'
+        env:
+          MAVEN_SETTINGS_FILE: ${{ steps.common-maven.outputs.settings-file-path }}
+        run: >-
+          mvn -B -ntp -s "$MAVEN_SETTINGS_FILE" clean install -DskipTests
+          -DbiserverHome="$GITHUB_WORKSPACE/pentaho-build" -pl plugins/s3-vfs/assemblies -am
+          -Dmaven.javadoc.skip=true -Dmaven.test.failure.ignore=false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.2'
+          cache: false
+
+      - name: Build pinned MinIO release
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch RELEASE.2025-04-22T22-12-26Z https://github.com/minio/minio.git "$RUNNER_TEMP/minio-source"
+          [[ "$(git -C "$RUNNER_TEMP/minio-source" rev-parse HEAD)" == 0d7408fc9969caf07de6a8c3a84f9fbb10a6739e ]]
+          cd "$RUNNER_TEMP/minio-source"
+          GOPATH="$RUNNER_TEMP/minio-gopath" GOCACHE="$RUNNER_TEMP/minio-cache" \
+            CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$RUNNER_TEMP/minio" .
+          cd "$GITHUB_WORKSPACE"
+          rm -rf -- "$RUNNER_TEMP/minio-source" "$RUNNER_TEMP/minio-gopath" "$RUNNER_TEMP/minio-cache"
+
+      - name: Run S3-compatible scenarios on matching runtimes
+        id: seaweedfs
+        env:
+          PDI_IT_MAVEN_SETTINGS: ${{ steps.common-maven.outputs.settings-file-path }}
+          PDI_IT_BUILD: ${{ steps.resolve.outputs.build }}
+          PDI_IT_CLIENT_ARCHIVE: ${{ steps.resolve.outputs.client }}
+          PDI_IT_SERVER_ARCHIVE: ${{ steps.resolve.outputs.server }}
+        run: bash integration/s3-vfs-it/ci-run.sh
+
+      - name: Preserve S3-compatible results
+        if: always() && steps.seaweedfs.outcome != 'skipped'
+        run: |
+          mkdir -p integration/s3-vfs-it/target/provider-results/seaweedfs
+          for result in failsafe-reports; do
+            if [[ -d "integration/s3-vfs-it/target/$result" ]]; then
+              mv "integration/s3-vfs-it/target/$result" integration/s3-vfs-it/target/provider-results/seaweedfs/
+            fi
+          done
+
+      - name: Run MinIO scenarios on matching runtimes
+        id: minio
+        if: ${{ !cancelled() && steps.resolve.outcome == 'success' && steps.seaweedfs.outcome != 'skipped' && (env.PDI_IT_BUILD_MODE == 'published' || steps.build.outcome == 'success') }}
+        env:
+          PDI_IT_MAVEN_SETTINGS: ${{ steps.common-maven.outputs.settings-file-path }}
+          PDI_IT_BUILD: ${{ steps.resolve.outputs.build }}
+          PDI_IT_CLIENT_ARCHIVE: ${{ steps.resolve.outputs.client }}
+          PDI_IT_SERVER_ARCHIVE: ${{ steps.resolve.outputs.server }}
+          PDI_IT_S3_PROVIDER: minio
+          PDI_IT_MINIO_BINARY: ${{ runner.temp }}/minio
+        run: bash integration/s3-vfs-it/ci-run.sh
+
+      - name: Preserve MinIO results
+        if: always() && steps.minio.outcome != 'skipped'
+        run: |
+          mkdir -p integration/s3-vfs-it/target/provider-results/minio
+          for result in failsafe-reports; do
+            if [[ -d "integration/s3-vfs-it/target/$result" ]]; then
+              mv "integration/s3-vfs-it/target/$result" integration/s3-vfs-it/target/provider-results/minio/
+            fi
+          done
+
+      - name: Run AWS scenarios on matching runtimes
+        id: aws
+        if: ${{ !cancelled() && steps.resolve.outcome == 'success' && steps.seaweedfs.outcome != 'skipped' && (env.PDI_IT_BUILD_MODE == 'published' || steps.build.outcome == 'success') }}
+        env:
+          PDI_IT_MAVEN_SETTINGS: ${{ steps.common-maven.outputs.settings-file-path }}
+          PDI_IT_BUILD: ${{ steps.resolve.outputs.build }}
+          PDI_IT_CLIENT_ARCHIVE: ${{ steps.resolve.outputs.client }}
+          PDI_IT_SERVER_ARCHIVE: ${{ steps.resolve.outputs.server }}
+          PDI_IT_S3_PROVIDER: aws
+          PDI_IT_S3_BUCKET: ${{ vars.PDI_IT_AWS_BUCKET }}
+          PDI_IT_S3_PREFIX: pdi-it/${{ github.run_id }}-${{ github.run_attempt }}
+          AWS_DEFAULT_REGION: ${{ vars.PDI_IT_AWS_REGION }}
+          AWS_ACCESS_KEY_ID: ${{ vars.PDIA_QA_AUTOMATION_S3_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.PDIA_QA_AUTOMATION_S3_ACCESS_SECRET }}
+        run: bash integration/s3-vfs-it/ci-run.sh
+
+      - name: Preserve AWS results
+        if: always() && steps.aws.outcome != 'skipped'
+        run: |
+          mkdir -p integration/s3-vfs-it/target/provider-results/aws
+          for result in failsafe-reports; do
+            if [[ -d "integration/s3-vfs-it/target/$result" ]]; then
+              mv "integration/s3-vfs-it/target/$result" integration/s3-vfs-it/target/provider-results/aws/
+            fi
+          done
+
+      - name: Summarize test results
+        id: summary
+        if: always()
+        run: |
+          ruby -r rexml/document -e '
+          summaries = %w[seaweedfs minio aws].map do |provider|
+            reports = Dir.glob("integration/s3-vfs-it/target/provider-results/#{provider}/failsafe-reports/TEST-*.xml")
+            totals = %w[tests failures errors skipped].to_h { |key| [key, 0] }
+            reports.each do |report|
+              suite = REXML::Document.new(File.read(report)).root
+              totals.each_key { |key| totals[key] += Integer(suite.attributes[key] || "0") }
+            end
+            counts = reports.empty? ? "no results" : totals.map { |key, value| "#{key}: #{value}" }.join(", ")
+            "#{provider}: #{counts}"
+          end
+          summary = summaries.join("; ")
+          File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |output| output.puts "summary=#{summary}" }
+          File.open(ENV.fetch("GITHUB_STEP_SUMMARY"), "a") do |output|
+            output.puts "### S3 VFS integration\n\n#{summary}"
+          end'
+
+      - name: Upload JUnit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-vfs-integration-results
+          path: |
+            integration/s3-vfs-it/target/provider-results/
+            ${{ runner.temp }}/pdi-build-archives/${{ steps.resolve.outputs.build }}.sha256
+          if-no-files-found: warn
+          retention-days: 30
+
+  slack:
+    needs: [readiness, integration]
+    if: ${{ always() && needs.readiness.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Slack credentials
+        id: credentials
+        env:
+          SLACK_TOKEN: ${{ secrets.SLACK_TOKEN }}
+          IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork }}
+        run: |
+          if [[ -n "$SLACK_TOKEN" ]]; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          elif [[ "$IS_FORK" == true ]]; then
+            echo '::warning::Slack notification unavailable for an untrusted fork PR.'
+          else
+            echo '::error::SLACK_TOKEN is required for integration notifications.'
+            exit 1
+          fi
+      - name: Report integration result to Slack
+        if: steps.credentials.outputs.available == 'true'
+        uses: pentaho/actions-common/.github/actions/notify-slack@stable
+        with:
+          format: integration_tests
+          title: S3 VFS Integration Tests
+          setup_result: ${{ needs.integration.result }}
+          tests_result: ${{ needs.integration.result }}
+          summary: ${{ needs.integration.outputs.summary }}
+          server_version: ${{ needs.integration.outputs.build }}
+          server_build_name: ${{ needs.integration.outputs.build }}
+          server_context: pentaho
+          playwright_project: Pan/Kitchen, Carte, Server
+          channel: ${{ vars.PDI_IT_SLACK_CHANNEL || 'wookiees-build' }}
+          token: ${{ secrets.SLACK_TOKEN }}

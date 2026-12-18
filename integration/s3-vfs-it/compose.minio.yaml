@@ -1,0 +1,10 @@
+services:
+  s3:
+    entrypoint: ["/minio/minio"]
+    command: [server, /data, "--address", ":8333", "--console-address", ":8334"]
+    environment:
+      MINIO_ROOT_USER: test
+      MINIO_ROOT_PASSWORD: test1234
+      MINIO_BROWSER: "off"
+    volumes:
+      - ${PDI_IT_MINIO_BINARY:?Set the pinned Linux MinIO executable}:/minio/minio:ro
