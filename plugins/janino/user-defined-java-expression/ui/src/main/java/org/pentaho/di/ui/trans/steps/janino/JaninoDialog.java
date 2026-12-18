@@ -54,7 +54,8 @@ import org.pentaho.di.ui.core.widget.ColumnInfo;
 import org.pentaho.di.ui.core.widget.TableView;
 import org.pentaho.di.ui.trans.step.BaseStepDialog;
 
-@PluginDialog( id = "Janino", image = "JANINO.svg", pluginType = PluginDialog.PluginType.STEP )
+@PluginDialog( id = "Janino", image = "JANINO.svg", pluginType = PluginDialog.PluginType.STEP,
+    documentationUrl = "http://wiki.pentaho.com/display/EAI/User+Defined+Java+Expression" )
 public class JaninoDialog extends BaseStepDialog implements StepDialogInterface {
   private static Class<?> PKG = JaninoMeta.class; // for i18n purposes, needed by Translator2!!
 

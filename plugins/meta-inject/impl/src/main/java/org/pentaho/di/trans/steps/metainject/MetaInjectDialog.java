@@ -96,7 +96,7 @@ import java.util.Set;
     id = "MetaInject",
     image = "org/pentaho/di/trans/steps/metainject/img/GenericTransform.svg",
     pluginType = PluginDialog.PluginType.STEP,
-    documentationUrl = "pdia-data-integration/pdi-transformation-steps-reference-overview/etl-metadata-injection"
+    documentationUrl = "pdia-data-integration/10.2-data-integration/pdi-transformation-steps-reference-overview/etl-metadata-injection"
 )
 public class MetaInjectDialog extends BaseStepDialog implements StepDialogInterface {
 

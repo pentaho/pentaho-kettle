@@ -56,7 +56,7 @@ import org.pentaho.di.core.annotations.Step;
         description = "BaseStep.TypeTooltipDesc.MondrianInput",
         categoryDescription = "i18n:org.pentaho.di.trans.step:BaseStep.Category.Input",
         image = "MON.svg",
-        documentationUrl = "pdia-data-integration/pdi-transformation-steps-reference-overview/mondrian-input-pdi-transformation-step-cp",
+        documentationUrl = "pdia-data-integration/10.2-data-integration/pdi-transformation-steps-reference-overview/mondrian-input-pdi-transformation-step-cp",
         i18nPackageName = "org.pentaho.di.trans.steps.mondrianinput" )
 public class MondrianInputMeta extends BaseStepMeta implements StepMetaInterface {
   private DatabaseMeta databaseMeta;

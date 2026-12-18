@@ -59,7 +59,7 @@ import org.w3c.dom.Node;
         description = "BaseStep.TypeTooltipDesc.PGBulkLoader",
         categoryDescription = "i18n:org.pentaho.di.trans.step:BaseStep.Category.Bulk",
         image = "BLKPG.svg",
-        documentationUrl = "http://wiki.pentaho.com/display/EAI/PG+Bulk+Loader",
+        documentationUrl = "http://wiki.pentaho.com/display/EAI/PostgreSQL+Bulk+Loader",
         i18nPackageName = "org.pentaho.di.trans.steps.pgbulkloader" )
 public class PGBulkLoaderMeta extends BaseStepMeta implements StepMetaInjectionInterface, StepMetaInterface,
   ProvidesDatabaseConnectionInformation {

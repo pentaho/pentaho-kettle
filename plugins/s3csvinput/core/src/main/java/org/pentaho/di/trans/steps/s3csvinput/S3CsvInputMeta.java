@@ -75,7 +75,7 @@ import org.w3c.dom.Node;
     name = "S3CsvInput.Step.Name", description = "S3CsvInput.Step.Description",
     categoryDescription = "i18n:org.pentaho.di.trans.step:BaseStep.Category.Deprecated",
     suggestion = "S3CsvInput.Deprecation.Suggestion",
-    documentationUrl = "pdia-data-integration/pdi-transformation-steps-reference-overview/s3-csv-input-cp" )
+    documentationUrl = "pdia-data-integration/10.2-data-integration/pdi-transformation-steps-reference-overview/s3-csv-input-cp" )
 @InjectionSupported( localizationPrefix = "S3CsvInput.Injection.", groups = { "INPUT_FIELDS" } )
 public class S3CsvInputMeta extends BaseStepMeta implements StepMetaInterface, InputFileMetaInterface {
 

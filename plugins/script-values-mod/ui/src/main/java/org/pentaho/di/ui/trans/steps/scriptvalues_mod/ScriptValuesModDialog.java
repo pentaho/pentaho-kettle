@@ -118,7 +118,8 @@ import org.pentaho.di.ui.spoon.Spoon;
 import org.pentaho.di.ui.trans.dialog.TransPreviewProgressDialog;
 import org.pentaho.di.ui.trans.step.BaseStepDialog;
 
-@PluginDialog( id = "ScriptValueMod,ScriptValue", image = "SVM.svg", pluginType = PluginDialog.PluginType.STEP )
+@PluginDialog( id = "ScriptValueMod,ScriptValue", image = "SVM.svg", pluginType = PluginDialog.PluginType.STEP,
+    documentationUrl = "pdia-data-integration/10.2-data-integration/pdi-transformation-steps-reference-overview/modified-java-script-value" )
 public class ScriptValuesModDialog extends BaseStepDialog implements StepDialogInterface {
   private static Class<?> PKG = ScriptValuesMetaMod.class; // for i18n purposes, needed by Translator2!!
 
