@@ -169,7 +169,12 @@ public class RowMetaAndData implements Cloneable, Comparable<RowMetaAndData> {
       return false;
     }
     try {
-      return rowMeta.compare( data, ( (RowMetaAndData) obj ).getData() ) == 0;
+      if(! (obj instanceof RowMetaAndData)){
+        return false;
+      }
+      else{
+        return rowMeta.compare( data, ( (RowMetaAndData) obj ).getData() ) == 0;
+      }
     } catch ( KettleValueException e ) {
       throw new IllegalStateException(
         "Row metadata and data: unable to compare rows because of a data conversion problem", e );
