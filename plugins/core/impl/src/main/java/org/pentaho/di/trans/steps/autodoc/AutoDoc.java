@@ -226,24 +226,31 @@ public class AutoDoc extends BaseStep implements StepInterface {
       int outputIndex = getInputRowMeta().size();
 
       List<AreaOwner> imageAreaList = null;
+      Object loadedMeta = null;
 
       switch ( location.getObjectType() ) {
         case TRANSFORMATION:
           TransformationInformation ti = TransformationInformation.getInstance();
           TransMeta transMeta = ti.getTransMeta( getTransMeta().getBowl(), location );
-          imageAreaList = ti.getImageAreaList( getTransMeta().getBowl(), location );
+          if ( meta.isIncludingImageAreaList() ) {
+            imageAreaList = ti.getImageAreaList( getTransMeta().getBowl(), location );
+          }
 
           // TransMeta
           outputRow[outputIndex++] = transMeta;
+          loadedMeta = transMeta;
           break;
 
         case JOB:
           JobInformation ji = JobInformation.getInstance();
           JobMeta jobMeta = ji.getJobMeta( getTransMeta().getBowl(), location );
-          imageAreaList = ji.getImageAreaList( getTransMeta().getBowl(), location );
+          if ( meta.isIncludingImageAreaList() ) {
+            imageAreaList = ji.getImageAreaList( getTransMeta().getBowl(), location );
+          }
 
           // TransMeta
           outputRow[outputIndex++] = jobMeta;
+          loadedMeta = jobMeta;
           break;
         default:
           break;
@@ -298,11 +305,18 @@ public class AutoDoc extends BaseStep implements StepInterface {
       }
 
       if ( meta.isIncludingLastExecutionResult() ) {
-        outputRow[outputIndex++] = KettleFileTableModel.getLogging( getTransMeta().getBowl(), location );
+        outputRow[outputIndex++] =
+          KettleFileTableModel.getLastExecutionResult( getTransMeta().getBowl(), getLogChannel(), this, location );
       }
 
       if ( meta.isIncludingImageAreaList() ) {
         outputRow[outputIndex++] = imageAreaList;
+      }
+
+      if ( meta.isIncludingLoggingDetails() ) {
+        for ( Object detail : LoggingDetails.extract( loadedMeta ) ) {
+          outputRow[outputIndex++] = detail;
+        }
       }
 
       putRow( data.outputRowMeta, outputRow );
