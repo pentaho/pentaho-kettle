@@ -35,15 +35,11 @@ import java.util.Date;
 import java.util.Locale;
 import org.w3c.dom.Node;
 
-public class JobFileListener implements FileListener, ConnectionListener {
+public class JobFileListener implements FileListener {
 
   private static Class<?> PKG = Spoon.class; // for i18n purposes, needed by Translator2!!
 
   public boolean open( Node jobNode, String fname, boolean importfile ) {
-    return open( jobNode, fname, null, importfile );
-  }
-
-  public boolean open( Node jobNode, String fname, String connection, boolean importfile ) {
     Spoon spoon = Spoon.getInstance();
     try {
       // Call extension point(s) before the file has been opened
@@ -62,12 +58,9 @@ public class JobFileListener implements FileListener, ConnectionListener {
       jobMeta.setRepositoryDirectory( spoon.getDefaultSaveLocation( jobMeta ) );
       jobMeta.setRepository( spoon.getRepository() );
       jobMeta.setMetaStore( spoon.getMetaStore() );
-      if ( connection != null ) {
-        jobMeta.setVariable( Spoon.CONNECTION, connection );
-      }
       spoon.setJobMetaVariables( jobMeta );
       spoon.getProperties()
-        .addLastFile( LastUsedFile.FILE_TYPE_JOB, fname, null, false, null, null, new Date(), connection );
+        .addLastFile( LastUsedFile.FILE_TYPE_JOB, fname, null, false, null, null, new Date(), null );
       spoon.addMenuLast();
 
       // If we are importing into a repository we need to fix 

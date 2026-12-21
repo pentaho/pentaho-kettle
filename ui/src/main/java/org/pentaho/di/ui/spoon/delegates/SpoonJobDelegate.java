@@ -959,7 +959,7 @@ public class SpoonJobDelegate extends SpoonDelegate {
         tabEntry =
           new TabMapEntry(
             tabItem, jobMeta.getFilename(), jobMeta.getName(), jobMeta.getRepositoryDirectory(), versionLabel,
-            jobGraph, ObjectType.JOB_GRAPH, jobMeta.getVariable( Spoon.CONNECTION ) );
+            jobGraph, ObjectType.JOB_GRAPH );
         tabEntry.setShowingLocation( showLocation );
 
         spoon.delegates.tabs.addTab( tabEntry );

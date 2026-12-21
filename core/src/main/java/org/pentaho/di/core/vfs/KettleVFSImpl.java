@@ -19,6 +19,8 @@ import org.pentaho.di.connections.vfs.provider.ConnectionFileSystem;
 import org.pentaho.di.core.bowl.Bowl;
 import org.pentaho.di.core.exception.KettleException;
 import org.pentaho.di.core.exception.KettleFileException;
+import org.pentaho.di.core.logging.KettleLogStore;
+import org.pentaho.di.core.logging.LogChannel;
 import org.pentaho.di.core.util.UUIDUtil;
 import org.pentaho.di.core.variables.Variables;
 import org.pentaho.di.core.variables.VariableSpace;
@@ -50,6 +52,7 @@ import org.apache.commons.vfs2.provider.local.LocalFile;
  *
  */
 public class KettleVFSImpl implements IKettleVFS {
+  @Deprecated
   public static final String CONNECTION = ConnectionFileSystem.CONNECTION;
 
   private static Class<?> PKG = KettleVFS.class; // for i18n purposes, needed by Translator2!!
@@ -198,25 +201,32 @@ public class KettleVFSImpl implements IKettleVFS {
       KettleFileSystemConfigBuilderFactory.getConfigBuilder( varSpace, scheme );
 
     FileSystemOptions fsOptions = ( sourceOptions == null ) ? new FileSystemOptions() : sourceOptions;
-    configBuilder.setBowl( fsOptions, bowl );
+    // Use the generic builder so the bowl is always stored under FileSystem.class, matching VFSHelper/getBowl.
+    KettleGenericFileSystemConfigBuilder.getInstance().setBowl( fsOptions, bowl );
 
     try {
-
       String[] varList = varSpace.listVariables();
 
       for ( String var : varList ) {
-        if ( var.equalsIgnoreCase( CONNECTION ) && varSpace.getVariable( var ) != null ) {
-          FileSystemOptions fileSystemOptions = VFSHelper.getOpts( bowl, vfsFilename, varSpace.getVariable( var ),
-                                                                   varSpace );
+        // Legacy fallback for raw provider URIs relying on a user-defined 'connection' variable; superseded by pvfs://.
+        if ( sourceOptions == null && var.equalsIgnoreCase( CONNECTION ) && varSpace.getVariable( var ) != null ) {
+          String connectionName = varSpace.getVariable( var );
+          FileSystemOptions fileSystemOptions = VFSHelper.getOpts( bowl, vfsFilename, connectionName, varSpace );
           if ( fileSystemOptions != null ) {
+            if ( KettleLogStore.isInitialized() ) {
+              LogChannel.GENERAL.logMinimal( BaseMessages.getString(
+                PKG, "KettleVFS.Log.DeprecatedConnectionVariable", CONNECTION, connectionName ) );
+            }
             return fileSystemOptions;
           }
         }
+        // Legacy per-scheme VFS config via Kettle variables (vfs.<scheme>.<param>), superseded by pvfs:// connections.
         if ( var.startsWith( "vfs." ) ) {
           String param = configBuilder.parseParameterName( var, scheme );
           String varScheme = KettleGenericFileSystemConfigBuilder.extractScheme( var );
           if ( param != null ) {
-            if ( varScheme == null || varScheme.equals( "sftp" ) || varScheme.equals( scheme ) ) {
+            // scheme is never null (throws in that case)
+            if ( varScheme.equals( "sftp" ) || varScheme.equals( scheme ) ) {
               configBuilder.setParameter( fsOptions, param, varSpace.getVariable( var ), var, vfsFilename );
             }
           } else {
