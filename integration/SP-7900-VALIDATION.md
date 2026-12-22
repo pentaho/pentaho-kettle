@@ -38,7 +38,15 @@ On 2026-12-22, the published 10.2.0.12-471 and 10.2.0.12-472 clients were tested
 | Kitchen sequential PVFS then default raw S3 | 3/3 passed | 3/3 passed |
 | Five-copy row counts, AWS S3 plus MinIO | 3/3 failed | 3/3 passed |
 | Carte reused-JVM simple mixed reads | 3/3 passed | 3/3 passed |
+| Pentaho Server repository execution, simple mixed reads | 3/3 passed | 3/3 passed |
+| Spoon simple mixed reads, different endpoints | 3/3 passed | 3/3 passed |
+| Spoon parallel writes, same endpoint | 3/3 failed with HTTP 403 | 3/3 passed |
+| Spoon five-copy mixed row counts, different endpoints | 3/3 failed to open files | 3/3 passed with exact counts |
 
 Serial and single-connection controls, row-count controls, and raw-only/PVFS-only controls passed on both builds; the wrong-connection negative controls were denied as expected. The AWS test used existing inputs and only read AWS objects. Carte was started directly from each client directory; the driver reports the expected client build and does not independently verify the server build.
 
-Spoon, Pentaho Server, Azure, and the original customer environment were not tested in this comparison. The observations support the fix for the exercised scenarios, but neither a finite number of passing runs nor an access-denied error proves that the underlying race is eliminated or identifies which credentials were transmitted.
+The Server comparison used separate local instances of the published 471 and 472 distributions with two MinIO connections, and passed both same-connection controls on each build. The Server archive SHA-256 values were `09cef452737d5e0ea2f53e631c9b880ffb4b4a4b2e40cbec6cbef846845538b4` (471) and `a62e3d75c32969efb9996ced124515bc50d779f71d93d48468146a2df753c1fe` (472); their SHA-1 values matched the published catalog. Each running Server's startup build identifier and mounted core JAR hash were recorded independently. The pre-fix Server also passed these simple reads, so this case did not reproduce the race.
+
+The Spoon runs were performed manually on 2026-12-22/23 with Java 21 and isolated MinIO connections. Both single-write controls and both same-connection row-count controls passed on each build; successful read contents, write objects and row counts were checked independently. In the first 472 parallel-write round, the A object name contained two entered line breaks before `.txt`; that actual object's contents were verified. The initial 472 B/B row-count output was not found at its expected path, so the control was rerun with a fresh result path and its exact counts verified.
+
+Azure and the original customer environment were not tested in this comparison. The observations support the fix for the exercised scenarios, but neither a finite number of passing runs nor an access-denied error proves that the underlying race is eliminated or identifies which credentials were transmitted.
