@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<transformation>
+  <info>
+    <name>PDI-20723 single read control</name><directory>/</directory>
+    <parameters>
+      <parameter><name>PDI_POC_READ_A</name><default_value/><description/></parameter>
+      <parameter><name>PDI_POC_RESULT_A</name><default_value/><description/></parameter>
+      <parameter><name>PDI_POC_ENDPOINT_B</name><default_value/><description/></parameter>
+    </parameters>
+    <size_rowset>1000</size_rowset><sleep_time_empty>1</sleep_time_empty><sleep_time_full>1</sleep_time_full>
+    <feedback_shown>Y</feedback_shown><feedback_size>5000</feedback_size>
+  </info>
+  <order><hop><from>Read</from><to>Save</to><enabled>Y</enabled></hop></order>
+  <step>
+    <name>Read</name><type>TextFileInput</type><distribute>Y</distribute><copies>1</copies>
+    <accept_filenames>N</accept_filenames><separator>;</separator><enclosure>"</enclosure>
+    <header>N</header><footer>N</footer><noempty>Y</noempty><format>mixed</format><encoding>UTF-8</encoding>
+    <file><name>${PDI_POC_READ_A}</name><filemask/><file_required>Y</file_required><type>CSV</type><compression>None</compression></file>
+    <fields><field><name>value</name><type>String</type><position>-1</position><length>-1</length><precision>-1</precision><trim_type>none</trim_type><repeat>N</repeat></field></fields>
+    <GUI><xloc>100</xloc><yloc>100</yloc><draw>Y</draw></GUI>
+  </step>
+  <step>
+    <name>Save</name><type>TextFileOutput</type><distribute>Y</distribute><copies>1</copies>
+    <separator>;</separator><enclosure>"</enclosure><header>N</header><footer>N</footer><format>Unix</format><compression>None</compression><encoding>UTF-8</encoding>
+    <file><name>${PDI_POC_RESULT_A}</name><extention>txt</extention><append>N</append><split>N</split><haspartno>N</haspartno><add_date>N</add_date><add_time>N</add_time><add_to_result_filenames>N</add_to_result_filenames></file>
+    <fields><field><name>value</name><type>String</type><length>-1</length><precision>-1</precision></field></fields>
+    <GUI><xloc>320</xloc><yloc>100</yloc><draw>Y</draw></GUI>
+  </step>
+</transformation>
