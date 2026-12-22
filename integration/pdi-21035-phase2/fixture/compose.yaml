@@ -1,0 +1,28 @@
+services:
+  minio-a:
+    image: pdi-21035-minio:local
+    build: .
+    entrypoint: ["/usr/local/bin/minio"]
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: pocadmin
+      MINIO_ROOT_PASSWORD: pocadmin-secret
+    ports:
+      - "127.0.0.1:19000:9000"
+    volumes:
+      - ./policy-a.json:/policy-a.json:ro
+      - ./policy-b.json:/policy-b.json:ro
+
+  minio-b:
+    image: pdi-21035-minio:local
+    build: .
+    entrypoint: ["/usr/local/bin/minio"]
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: pocadmin
+      MINIO_ROOT_PASSWORD: pocadmin-secret
+    ports:
+      - "127.0.0.1:19001:9000"
+    volumes:
+      - ./policy-a.json:/policy-a.json:ro
+      - ./policy-b.json:/policy-b.json:ro

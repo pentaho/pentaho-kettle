@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<slave_config>
+  <allowedExecuteFileSchemes><scheme>file</scheme></allowedExecuteFileSchemes>
+  <slaveserver>
+    <name>pdi-phase2-local</name><hostname>127.0.0.1</hostname><port>18882</port><master>N</master>
+  </slaveserver>
+</slave_config>
