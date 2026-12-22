@@ -25,10 +25,18 @@ On 2026-12-21/22, the following cases were run using Java 21 and licensed client
 | Same-step PVFS followed by raw S3 | 3/3 failed with HTTP 403 | 3/3 passed |
 | Kitchen explicit and default raw-S3 connection cases | 3/3 each passed | 3/3 each passed |
 | Repeated simple reads in local Carte | 3/3 passed | 3/3 passed |
+| Pentaho Server repository execution, simple mixed reads | 3/3 passed | 3/3 passed |
+| Spoon simple mixed reads, different endpoints | 3/3 passed | 3/3 passed |
+| Spoon parallel writes, same endpoint | 3/3 failed with HTTP 403 | 3/3 passed |
+| Spoon five-copy mixed row counts, different endpoints | 3/3 failed to open files | 3/3 passed with exact counts |
 
 The single-connection controls passed for all cases, and the deliberate wrong-connection controls were denied as expected. The AWS test used existing read-only test objects and a temporary connection using the SDK default credential chain. No AWS objects were created or deleted during this comparison. The Carte driver reports an expected client build; independently confirm the running server's identity when repeating it.
 
-Spoon, Pentaho Server and Azure were not rerun for this 11.0 comparison; the original customer environment and AWS/MinIO/Azure combination were not tested. Failures do not independently prove which credentials were sent, and finite passing runs cannot prove that the race is absent.
+The Server comparison used separate local instances of the published 347 and 348 distributions with two MinIO connections, and passed both same-connection controls on each build. The archive SHA-256 values were `e55e76921d9e94e343a9a45fac8117ae9b0ec42f0dfeb9c944880b1e20e7f868` (347) and `47f639dd28af982dadb4a6d78cb35373f13d8f3db105860f1ea9ebf6ffbb895b` (348); their SHA-1 values matched the published catalog. Each running Server's startup build identifier and mounted core JAR hash were recorded independently. The pre-fix Server also passed these simple reads, so this case did not reproduce the race.
+
+The Spoon runs were performed manually with Java 21 and isolated MinIO connections. Both single-write controls and both same-connection row-count controls passed on each build; successful read contents, write objects and row counts were checked independently. One initial 347 B write-control attempt used an incorrect endpoint port and failed to connect; the corrected control passed. This setup error is separate from the mixed-run failures.
+
+Azure was not rerun for this 11.0 comparison; the original customer environment and AWS/MinIO/Azure combination were not tested. Failures do not independently prove which credentials were sent, and finite passing runs cannot prove that the race is absent.
 
 Follow the prerequisites, fixture safety instructions and interpretation guidance in the [parallel-write POC](pdi-21035-poc/README.md) and [phase 2 POC](pdi-21035-phase2/README.md). Their 11.1 build numbers and recorded outcomes are historical master results, not results for this backport. The fixtures use the same Compose project and ports: do not run setup on either while an existing fixture must be preserved.
 
